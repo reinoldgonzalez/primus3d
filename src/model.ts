@@ -3,13 +3,13 @@ import { CAT_BY_KEY } from './catalog';
 
 export interface Pt { x: number; y: number }
 export interface V3 { x: number; y: number; z: number }
-export interface Wall { id: string; a: Pt; b: Pt; thickness: number; height: number; color: string }
+export interface Wall { id: string; a: Pt; b: Pt; thickness: number; height: number; color: string; hidden?: boolean }
 export type OpeningKind = 'door' | 'window' | 'opening' | 'slider';
-export interface Opening { id: string; kind: OpeningKind; style?: string; wallId: string; t: number; width: number; height: number; sill: number; flip: boolean; hingeRight: boolean }
-export interface Room { id: string; name: string; pts: Pt[]; floor: string; ceilingHeight: number; showCeiling: boolean; outdoor?: boolean; smooth?: boolean; curb?: boolean; thickness?: number }
-export interface Obj { id: string; kind: string; name: string; x: number; y: number; w: number; d: number; h: number; elev: number; rot: number; color: string; finish?: string }
+export interface Opening { id: string; kind: OpeningKind; style?: string; wallId: string; t: number; width: number; height: number; sill: number; flip: boolean; hingeRight: boolean; hidden?: boolean }
+export interface Room { id: string; name: string; pts: Pt[]; floor: string; ceilingHeight: number; showCeiling: boolean; outdoor?: boolean; smooth?: boolean; curb?: boolean; thickness?: number; hidden?: boolean }
+export interface Obj { id: string; kind: string; name: string; x: number; y: number; w: number; d: number; h: number; elev: number; rot: number; color: string; finish?: string; hidden?: boolean }
 export interface Measure { id: string; a: V3; b: V3 }
-export interface Background { assetId: string; x: number; y: number; mpp: number; rot: number; opacity: number; wpx: number; hpx: number; locked: boolean; visible: boolean; name: string }
+export interface Background { assetId: string; x: number; y: number; mpp: number; rot: number; opacity: number; wpx: number; hpx: number; locked: boolean; visible: boolean; name: string; in3d?: boolean; inPdf?: boolean; year?: number; source?: string }
 export interface ScanRef { assetId: string; name: string; format: string; scale: number; x: number; y: number; z: number; rotY: number; visible: boolean; opacity: number; cutHeight: number; showInPlan: boolean; calibrated: boolean; upZ: boolean; source: string }
 export interface PhotoItem { id: string; kind: string; x: number; y: number; s: number; flip?: boolean; pts?: { x: number; y: number }[]; mat?: string }
 export interface PhotoDesign { id: string; assetId: string; name: string; wpx: number; hpx: number; horizon: number; items: PhotoItem[] }
@@ -185,4 +185,11 @@ export function roomOutline(r: Room): Pt[] {
       out.push({ x: f(p0.x, p1.x, p2.x, p3.x), y: f(p0.y, p1.y, p2.y, p3.y) }); }
   }
   return out;
+}
+
+/** The project without the items hidden in the Objects list (drawing, 3D, tapping). Same object when nothing is hidden. */
+export function visibleProject(P: Project): Project {
+  if (!P.walls.some(w => w.hidden) && !P.openings.some(o => o.hidden) && !P.rooms.some(r => r.hidden) && !P.objects.some(o => o.hidden)) return P;
+  const walls = P.walls.filter(w => !w.hidden); const ids = new Set(walls.map(w => w.id));
+  return { ...P, walls, openings: P.openings.filter(o => !o.hidden && ids.has(o.wallId)), rooms: P.rooms.filter(r => !r.hidden), objects: P.objects.filter(o => !o.hidden) };
 }

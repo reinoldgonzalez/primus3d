@@ -57,7 +57,7 @@ export function lineDensity(cv: HTMLCanvasElement): number {
 
 /** Clean the sheet before reading it: invert blueprints (light lines on dark), flatten yellowed paper, shadows and uneven light. */
 /** Screenshots: the paper is pure white, app bars and thumbnail strips are grey/dark. Keep the largest run of white-paper rows/columns. */
-export function cropPage(src: HTMLCanvasElement): { cv: HTMLCanvasElement; notes: string[] } {
+export function cropPage(src: HTMLCanvasElement): { cv: HTMLCanvasElement; notes: string[]; off?: { x: number; y: number } } {
   const W = src.width, H = src.height; const d = src.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, W, H).data;
   const wr = new Float32Array(H), wc = new Float32Array(W);
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = (y * W + x) * 4; if (d[i] > 243 && d[i + 1] > 243 && d[i + 2] > 243) { wr[y]++; wc[x]++; } }
@@ -70,11 +70,11 @@ export function cropPage(src: HTMLCanvasElement): { cv: HTMLCanvasElement; notes
   let cw = 0, cn = 0; for (let y = 0; y < H; y++) if (y < y0 || y >= y1) { cw += wr[y] / W; cn++; } for (let x = 0; x < W; x++) if (x < x0 || x >= x1) { cw += wc[x] / H; cn++; }
   if (!cn || cw / cn > 0.3) return { cv: src, notes };
   const out = document.createElement('canvas'); out.width = x1 - x0; out.height = y1 - y0; out.getContext('2d')!.drawImage(src, x0, y0, out.width, out.height, 0, 0, out.width, out.height);
-  notes.push('screen/app borders removed'); return { cv: out, notes };
+  notes.push('screen/app borders removed'); return { cv: out, notes, off: { x: x0, y: y0 } };
 }
 /** Phone screenshots and full sheets: keep only the drawing (drops app toolbars, thumbnails, title blocks, notes, tables).
  *  Finds the biggest cluster of line work; photos/thumbnails (solid dark areas) count little. */
-export function cropToDrawing(src: HTMLCanvasElement, maxSide = 2400, screenshot = false): { cv: HTMLCanvasElement; box: { x: number; y: number; w: number; h: number } | null; notes: string[] } {
+export function cropToDrawing(src: HTMLCanvasElement, maxSide = 2400, screenshot = false): { cv: HTMLCanvasElement; box: { x: number; y: number; w: number; h: number } | null; notes: string[]; sc?: number } {
   const W = src.width, H = src.height; const g = grayOf(src); const k = Math.max(1, Math.ceil(Math.max(W, H) / 500)); const w = Math.ceil(W / k), h = Math.ceil(H / k);
   const ink = new Uint8Array(w * h), cnt = new Uint16Array(w * h);
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (g[y * W + x] < 150) { const j = ((y / k) | 0) * w + ((x / k) | 0); ink[j] = 1; cnt[j]++; }
@@ -91,7 +91,7 @@ export function cropToDrawing(src: HTMLCanvasElement, maxSide = 2400, screenshot
   if (box.w * box.h > (screenshot ? 0.9 : 0.5) * W * H || box.w < W * 0.2 || box.h < H * 0.1) return { cv: src, box: null, notes };
   const sc = Math.max(box.w, box.h) < 1300 ? Math.min(2.2, maxSide / Math.max(box.w, box.h)) : 1; const out = document.createElement('canvas'); out.width = Math.round(box.w * sc); out.height = Math.round(box.h * sc); const c = out.getContext('2d', { willReadFrequently: true })!;
   c.fillStyle = '#fff'; c.fillRect(0, 0, out.width, out.height); c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high'; c.drawImage(src, box.x, box.y, box.w, box.h, 0, 0, out.width, out.height);
-  notes.push(`cropped to the drawing${sc > 1.05 ? ` (enlarged ${sc.toFixed(1)}×)` : ''}`); return { cv: out, box, notes };
+  notes.push(`cropped to the drawing${sc > 1.05 ? ` (enlarged ${sc.toFixed(1)}×)` : ''}`); return { cv: out, box, notes, sc: out.width / box.w };
 }
 export function prepare(src: HTMLCanvasElement): { cv: HTMLCanvasElement; notes: string[] } {
   const W = src.width, H = src.height; const g = grayOf(src); const notes: string[] = []; const n = W * H;
@@ -246,6 +246,15 @@ function cleanForOcr(cv: HTMLCanvasElement, D: Uint8Array, segs: Seg[], W: numbe
   for (let i = 0; i < K.length; i++) if (K[i]) { id.data[i * 4] = id.data[i * 4 + 1] = id.data[i * 4 + 2] = 255; }
   c.putImageData(id, 0, 0); c.fillStyle = '#fff';
   for (const s of segs) { const ht = s.t / 2 + 2; if (s.o === 'h') c.fillRect(s.a - 2, s.c - ht, s.b - s.a + 4, 2 * ht); else c.fillRect(s.c - ht, s.a - 2, 2 * ht, s.b - s.a + 4); }
+  (out as any).K = K; return out;
+}
+/** Same clean-up on the full-resolution original (big scans are shrunk to 2200px for line finding; small print reads better at full size). */
+function cleanHi(img: CanvasImageSource & { width: number; height: number }, K: Uint8Array, segs: Seg[], W: number, H: number, f: number) {
+  const out = document.createElement('canvas'); out.width = Math.round(W * f); out.height = Math.round(H * f); const c = out.getContext('2d', { willReadFrequently: true })!; c.drawImage(img, 0, 0, out.width, out.height);
+  const id = c.getImageData(0, 0, out.width, out.height); const OW = out.width, OH = out.height;
+  for (let y = 0; y < OH; y++) { const ly = Math.min(H - 1, (y / f) | 0); for (let x = 0; x < OW; x++) if (K[ly * W + Math.min(W - 1, (x / f) | 0)]) { const i = (y * OW + x) * 4; id.data[i] = id.data[i + 1] = id.data[i + 2] = 255; } }
+  c.putImageData(id, 0, 0); c.fillStyle = '#fff';
+  for (const s of segs) { const ht = (s.t / 2 + 2) * f; if (s.o === 'h') c.fillRect((s.a - 2) * f, s.c * f - ht, (s.b - s.a + 4) * f, 2 * ht); else c.fillRect(s.c * f - ht, (s.a - 2) * f, 2 * ht, (s.b - s.a + 4) * f); }
   return out;
 }
 
@@ -358,13 +367,13 @@ async function readDimItems(src: HTMLCanvasElement, its: TItem[], say?: (s: stri
 }
 
 /** Read every text item with the PP-OCR recognizer (one crop per item, vertical items both ways round). */
-export async function ppTextItems(src: HTMLCanvasElement, items: TItem[], say?: (s: string) => void, maxItems = 600): Promise<OcrWord[]> {
+export async function ppTextItems(src: HTMLCanvasElement, items: TItem[], say?: (s: string) => void, maxItems = 600, f = 1): Promise<OcrWord[]> {
   const words: OcrWord[] = []; const list = items.slice(0, maxItems); let i = 0;
   for (const it of list) {
     if (++i % 40 === 0) { say?.(`Reading labels and dimensions ${Math.round(i / list.length * 100)}%`); await new Promise(r => setTimeout(r, 0)); }
     const pad = Math.round(0.3 * it.ch + 2); const sx = it.x0 - pad, sy = it.y0 - pad, sw = it.x1 - it.x0 + 1 + 2 * pad, sh = it.y1 - it.y0 + 1 + 2 * pad;
     const crop = (rot: 0 | 1 | -1 | 2) => { const q = rot === 1 || rot === -1; const c = document.createElement('canvas'); const s = Math.max(1, 64 / (q ? sw : sh)); c.width = Math.round((q ? sh : sw) * s); c.height = Math.round((q ? sw : sh) * s); const x = c.getContext('2d')!; x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.imageSmoothingQuality = 'high';
-      x.translate(c.width / 2, c.height / 2); if (rot) x.rotate(rot * Math.PI / 2); x.drawImage(src, sx, sy, sw, sh, -sw * s / 2, -sh * s / 2, sw * s, sh * s); return c; };
+      x.translate(c.width / 2, c.height / 2); if (rot) x.rotate(rot * Math.PI / 2); x.drawImage(src, sx * f, sy * f, sw * f, sh * f, -sw * s / 2, -sh * s / 2, sw * s, sh * s); return c; };
     let r: PPRead, rot: 0 | 1 | -1 = 0;
     if (it.v) { const a = await ppRead(crop(-1)), b = await ppRead(crop(1)); const sc = (q: PPRead) => q.conf * Math.min(1, q.text.length / 3) + (parseDimLoose(q.text).length ? 15 : 0); [r, rot] = sc(a) >= sc(b) ? [a, -1] : [b, 1]; it.rot = rot as 1 | -1; }
     else { r = await ppRead(crop(0)); const f = await ppRead(crop(2)); if (f.conf > r.conf + 10 && f.text.length >= r.text.length) r = f; } // upside-down text
@@ -379,7 +388,7 @@ export async function ppTextItems(src: HTMLCanvasElement, items: TItem[], say?: 
 }
 
 // ---------------- main ----------------
-export async function analyze(img: CanvasImageSource & { width: number; height: number }, opts: { onProgress?: (s: string) => void; useOcr?: boolean; forceMpp?: number; forceNote?: string; words?: OcrWord[] } = {}): Promise<Detection> {
+export async function analyze(img: CanvasImageSource & { width: number; height: number }, opts: { onProgress?: (s: string) => void; useOcr?: boolean; forceMpp?: number; forceNote?: string; words?: OcrWord[]; pdfWords?: OcrWord[] } = {}): Promise<Detection> {
   const t0 = performance.now(); const say = opts.onProgress || (() => {});
   const { cv, k } = canvasFrom(img, 2200); const W = cv.width, H = cv.height; const maxD = Math.max(W, H);
   say('Finding lines…'); await new Promise(r => setTimeout(r, 0));
@@ -404,9 +413,10 @@ export async function analyze(img: CanvasImageSource & { width: number; height: 
   // 3) OCR → scale
   let words: OcrWord[] = []; let ocrOk = false;
   let textCh = 0; let usedPP = false; let dimItems: DDim[] = []; let tItems: TItem[] = (opts as any).tItems || [];
-  if (opts.words) { words = opts.words; ocrOk = true; textCh = (opts as any).textCh || 0; } else if (opts.useOcr !== false) { try {
+  if (!opts.words && opts.pdfWords && opts.pdfWords.length >= 3) { words = opts.pdfWords.map(w => ({ ...w, x0: w.x0 * k, y0: w.y0 * k, x1: w.x1 * k, y1: w.y1 * k })); ocrOk = true; const hs = words.map(w => w.vert ? w.x1 - w.x0 : w.y1 - w.y0).sort((a, b) => a - b); textCh = hs[hs.length >> 1] || 0; (opts as any).textLayer = true; }
+  else if (opts.words) { words = opts.words; ocrOk = true; textCh = (opts as any).textCh || 0; } else if (opts.useOcr !== false) { try {
     const clean = cleanForOcr(cv, D, segs, W, H, Lmin); (globalThis as any).__p3dClean = clean; const ti = findTextItems(grayOf(clean), Math.min(225, Math.max(200, th + 40)), W, H); textCh = ti.ch; tItems = ti.items; (globalThis as any).__p3dItems = ti.items.map(i => ({ ...i, x0: i.x0 / k, y0: i.y0 / k, x1: i.x1 / k, y1: i.y1 / k }));
-    if (ti.items.length >= 4) { say(`Reading ${ti.items.length} labels and dimensions…`); if (!(globalThis as any).__p3dNoPP && await ppReady()) { words = await ppTextItems(clean, ti.items, say); usedPP = true; } else words = await ocrTextItems(clean, ti.items, say); }
+    if (ti.items.length >= 4) { say(`Reading ${ti.items.length} labels and dimensions…`); if (!(globalThis as any).__p3dNoPP && await ppReady()) { const hiF = 1 / k; const hi = hiF > 1.15 && !(globalThis as any).__p3dNoHi ? cleanHi(img, (clean as any).K, segs, W, H, Math.min(2.5, hiF)) : null; words = await ppTextItems(hi || clean, ti.items, say, 600, hi ? hi.width / W : 1); usedPP = true; } else words = await ocrTextItems(clean, ti.items, say); }
     if (words.length < 6) words = await ocr(clean, say); ocrOk = true;
     const dI = usedPP ? [] : ti.items.filter(it => onDimLine(it, D, W, H)).slice(0, 120); dimItems = dI.length ? await readDimItems(clean, dI, say) : []; } catch (e) { console.warn('OCR unavailable', e); } }
   else dimItems = (opts as any).dimItems || [];
@@ -444,7 +454,7 @@ export async function analyze(img: CanvasImageSource & { width: number; height: 
     const strong = bestSet.length >= 2 && nVals(bestSet) >= 2;
     if (chain && (!strong || Math.abs(chain[0].r / r - 1) > 0.025)) { bestSet = chain; }
     if ((strong || chain) && plausibleR(bestSet === chain ? chain[0].r : r)) { mpp = bestSet === chain ? chain[0].r : r; scaleFrom = 'ocr'; scaleNote = bestSet === chain ? `from a dimension chain (${chain[1].d.text} + ${chain[2].d.text} = ${chain[0].d.text})` : `from ${bestSet.length} dimensions that agree (${bestSet.slice().sort((a2, b2) => b2.d.m - a2.d.m).map(x => normDim(x.d.text)).slice(0, 3).join(', ')})`; }
-    else { const one = ratios.filter(x => plausibleR(x.r)).sort((a2, b2) => b2.d.m - a2.d.m)[0]; if (one) askDim = { text: normDim(one.d.text), m: one.d.m, px: one.d.px || 0, x0: one.d.x0 / k, y0: one.d.y0 / k, x1: one.d.x1 / k, y1: one.d.y1 / k }; }
+    else { const one = ratios.filter(x => plausibleR(x.r)).sort((a2, b2) => b2.d.m - a2.d.m)[0]; if (one) askDim = { text: normDim(one.d.text), m: one.d.m, px: (one.d.px || one.d.m / one.r) / k, x0: one.d.x0 / k, y0: one.d.y0 / k, x1: one.d.x1 / k, y1: one.d.y1 / k }; }
   }
   // dimension lines the user can pick from (largest first) when the scale is not certain
   const cands: { x0: number; y0: number; x1: number; y1: number; v: boolean; px: number; text: string }[] = [];
@@ -514,11 +524,15 @@ export async function analyze(img: CanvasImageSource & { width: number; height: 
   for (const L of lines) for (const end of ['a', 'b'] as const) { // the other way round (perpendicular wall end meets this line)
     for (const P of lines) { if (P.o === L.o) continue; for (const pe of ['a', 'b'] as const) if (Math.abs(P[pe] - L.c) < 0.5 && Math.abs(P.c - L[end]) <= L.t / 2 + P.t / 2 + 4 + lw) L[end] = P.c; }
   }
-  // 6a) windows drawn inside a solid wall as thin white glazing lines (dark-white-dark-white-dark across the wall)
-  for (const L of lines) { if (L.t < 5) continue; const ht = Math.floor(L.t / 2) + 1; let run = -1;
-    const stripes = (q: number) => { let n = 0, prev = 0; for (let e = -ht; e <= ht; e++) { const v = L.o === 'h' ? at(q, L.c + e) : at(L.c + e, q); if (v && !prev) n++; prev = v; } return n; };
-    for (let q = Math.ceil(L.a); q <= L.b + 1; q++) { const win = q <= L.b && stripes(q) >= 3 && !L.ops.some(o => q >= o.a - 1 && q <= o.b + 1);
-      if (win) { if (run < 0) run = q; } else if (run >= 0) { if (q - run >= Math.max(Lmin * 0.8, px(18 * IN))) L.ops.push({ a: run, b: q - 1, kind: 'window', style: 'single-hung' }); run = -1; } }
+  // 6a) windows drawn inside a solid wall as two thin white glazing lines (dark|white|dark|white|dark across the wall, same place all along)
+  const elevSheet = /ELEVATION/i.test(words.map(w => w.text).join(' ')); // garage-door panels on elevation sheets look the same
+  for (const L of elevSheet ? [] : lines) { if (L.t < 5) continue; const ht = Math.floor(L.t / 2) + 1; let run = -1, sig0 = '';
+    const prof = (q: number) => { const runs: [number, number, number][] = []; for (let e = -ht; e <= ht; e++) { const v = L.o === 'h' ? at(q, L.c + e) : at(L.c + e, q); const r = runs[runs.length - 1]; if (r && r[0] === v) r[2]++; else runs.push([v, e, 1]); } if (runs[0]?.[0] === 0) runs.shift(); if (runs[runs.length - 1]?.[0] === 0) runs.pop(); return runs; };
+    const sig = (q: number) => { const r = prof(q); if (r.length !== 5 || r[1][2] > Math.max(3, lw * 2) || r[3][2] > Math.max(3, lw * 2)) return ''; return r[1][1] + ',' + r[3][1]; };
+    const posSig = (q: number) => sig(q); const solid = (q: number) => { let n = 0; for (let d = 1; d <= 3; d++) { const r = prof(q); if (r.length === 1 && r[0][2] >= L.t * 0.7) n++; q += 0; } return n > 0; };
+    for (let q = Math.ceil(L.a); q <= L.b + 1; q++) { const sg = q <= L.b && !L.ops.some(o => q >= o.a - 1 && q <= o.b + 1) ? sig(q) : ''; const ps = sg ? posSig(q) : '';
+      const win = !!sg && (run < 0 || ps.split(',').every((v2, i2) => Math.abs(+v2 - +sig0.split(',')[i2]) <= 1));
+      if (win) { if (run < 0) { run = q; sig0 = ps; } } else { if (run >= 0 && q - run >= Math.max(Lmin, px(24 * IN)) && [run - 2, run - 3, run - 4].some(solid) && [q + 1, q + 2, q + 3].some(solid)) L.ops.push({ a: run, b: q - 1, kind: 'window', style: 'single-hung' }); run = sg ? q : -1; sig0 = ps; } }
     L.ops.sort((a2, b2) => a2.a - b2.a); }
   // 6b) clutter: strokes inside text labels, and small pieces that touch no wall network (furniture, symbols, stairs, title text)
   { const tb = words.filter(w => w.conf > 45 && w.text.length >= 2 && /[A-Za-z0-9]/.test(w.text)).map(w => { const hh = w.y1 - w.y0; return { x0: w.x0 - hh * 0.25, y0: w.y0 - hh * 0.25, x1: w.x1 + hh * 0.25, y1: w.y1 + hh * 0.25, hh }; });
@@ -687,7 +701,9 @@ export async function readAreaTable(page: HTMLCanvasElement, skip: { x: number; 
   const regs = skip ? [[0, sb.y + sb.h, W, H - sb.y - sb.h], [sb.x + sb.w, 0, W - sb.x - sb.w, H], [0, 0, W, sb.y], [0, 0, sb.x, H]].filter(r => r[2] > 40 && r[3] > 40) : [[0, 0, W, H]];
   const words: OcrWord[] = [];
   for (const [x0, y0, w, h] of regs) { const sc = Math.min(4, 4000 / Math.max(w, h)); const c = document.createElement('canvas'); c.width = Math.round(w * sc); c.height = Math.round(h * sc); const x = c.getContext('2d')!; x.imageSmoothingQuality = 'high'; x.drawImage(page, x0, y0, w, h, 0, 0, c.width, c.height);
-    const ws = await ocr(c, onProgress); const base = words.length ? Math.max(...words.map(q => q.line)) + 1 : 0; ws.forEach(q => words.push({ ...q, line: q.line + base })); }
+    let ws: OcrWord[] = [];
+    if (!(globalThis as any).__p3dNoPP && await ppReady().catch(() => false)) { const g = grayOf(c); const ti = findTextItems(g, Math.min(225, Math.max(200, otsu(g) + 40)), c.width, c.height); if (ti.items.length) ws = await ppTextItems(c, ti.items, onProgress, 400); }
+    if (ws.length < 3) ws = await ocr(c, onProgress); const base = words.length ? Math.max(...words.map(q => q.line)) + 1 : 0; ws.forEach(q => words.push({ ...q, line: q.line + base })); }
   // group into rows by height (sparse-text mode puts each word on its own "line")
   const rows: OcrWord[][] = []; for (const w of [...words].sort((a, b) => (a.y0 + a.y1) - (b.y0 + b.y1))) { const cy = (w.y0 + w.y1) / 2, hh = w.y1 - w.y0; const r = rows.find(r2 => r2[0].line === w.line - (w.line - r2[0].line) && Math.abs((r2[0].y0 + r2[0].y1) / 2 - cy) < Math.max(hh, r2[0].y1 - r2[0].y0) * 0.5 && Math.abs(r2[0].line - w.line) < 1e6); if (r) r.push(w); else rows.push([w]); }
   // split rows with a big horizontal gap (table vs. stamp text next to it)

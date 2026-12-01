@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { Pt, Wall, Opening, Obj, uid, store, projectOnSeg, wallLen, OBJECT_PRESETS } from './model';
 
 // ---------- Blueprint (image / PDF) ----------
-export async function blueprintToImageBlob(file: File, page = 1): Promise<{ blob: Blob; w: number; h: number; pages?: number }> {
+export interface PdfText { str: string; x0: number; y0: number; x1: number; y1: number; vert: boolean }
+export async function blueprintToImageBlob(file: File, page = 1): Promise<{ blob: Blob; w: number; h: number; pages?: number; texts?: PdfText[]; pdfScale?: number }> {
   const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
   if (isPdf) {
     const pdfjs: any = await import('pdfjs-dist');
@@ -17,7 +18,13 @@ export async function blueprintToImageBlob(file: File, page = 1): Promise<{ blob
     const ctx = cv.getContext('2d')!; ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
     await pg.render({ canvasContext: ctx, viewport: vp, canvas: cv }).promise;
     const blob: Blob = await new Promise(r => cv.toBlob(b => r(b!), 'image/jpeg', 0.9));
-    return { blob, w: cv.width, h: cv.height, pages: doc.numPages };
+    // vector PDFs: exact text (dimensions, room names) with positions in rendered pixels, no OCR needed
+    const texts: PdfText[] = [];
+    try { const tc = await pg.getTextContent(); for (const it of tc.items as any[]) { const str = (it.str || '').trim(); if (!str || !it.transform) continue;
+      const t = pdfjs.Util.transform(vp.transform, it.transform); const n1 = Math.hypot(t[0], t[1]) || 1, n2 = Math.hypot(t[2], t[3]) || 1; const wpx = (it.width || 0) * scale; if (!wpx) continue;
+      const dx = t[0] / n1, dy = t[1] / n1, ux = t[2] / n2 * n2, uy = t[3] / n2 * n2; const P = [[t[4], t[5]], [t[4] + dx * wpx, t[5] + dy * wpx], [t[4] + ux, t[5] + uy], [t[4] + dx * wpx + ux, t[5] + dy * wpx + uy]];
+      const xs = P.map(q => q[0]), ys = P.map(q => q[1]); texts.push({ str, x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys), vert: Math.abs(dy) > Math.abs(dx) }); } } catch { /* scanned PDF: no text layer */ }
+    return { blob, w: cv.width, h: cv.height, pages: doc.numPages, texts, pdfScale: scale };
   }
   // image: downscale very large photos for memory (phones)
   const bmp = await loadImage(file);

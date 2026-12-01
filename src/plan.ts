@@ -1,6 +1,6 @@
 import { roomOutline } from './model';
 import { drawSite } from './site';
-import { store, Pt, Wall, Opening, Obj, Project, uid, dist, wallLen, wallDir, pointOnWall, projectOnSeg, polyArea, polyCentroid, pointInPoly, objCorners, wallOpenings, FLOORS, OBJECT_PRESETS, Selection, OpeningKind } from './model';
+import { store, visibleProject, Pt, Wall, Opening, Obj, Project, uid, dist, wallLen, wallDir, pointOnWall, projectOnSeg, polyArea, polyCentroid, pointInPoly, objCorners, wallOpenings, FLOORS, OBJECT_PRESETS, Selection, OpeningKind } from './model';
 import { fmtLen, fmtArea, getUnits, FT, IN } from './units';
 import { OPENING_BY_KEY } from './catalog';
 
@@ -111,7 +111,7 @@ export class PlanView {
 
   // ---------- hit testing ----------
   hit(p: Pt): Selection | null {
-    const tol = 10 / this.v.scale; const P = store.p; const sel = store.sel;
+    const tol = 10 / this.v.scale; const P = visibleProject(store.p); const sel = store.sel;
     // handles of current selection
     if (sel) {
       if (sel.kind === 'wall' || sel.kind === 'joint') { const w = store.wall(sel.id); if (w) for (const q of [w.a, w.b]) if (dist(p, q) < tol * 1.6) return { kind: 'joint', id: w.id, pt: { ...q } }; }
@@ -150,12 +150,14 @@ export class PlanView {
     const p = this.toWorld(s.x, s.y);
     if (e.button === 1 || e.button === 2 || this.tool === 'pan') { this.drag = { kind: 'pan', start: p, last: p, moved: false, screen: s }; return; }
     if (this.tool === 'select' && this.place) { this.drag = { kind: 'place', start: p, last: p, moved: false, screen: s }; return; }
+    if (this.tool === 'select' && this.eraser) { const h = this.hit(p); if (h && h.kind !== 'background' && h.kind !== 'scan') this.onErase?.({ kind: h.kind === 'joint' ? 'wall' : h.kind, id: h.id }); else this.drag = { kind: 'pan', start: p, last: p, moved: false, screen: s }; return; }
     if (this.tool === 'select') {
       const h = this.hit(p);
       if (h) {
         // keep selection kind for handles
         if (h.kind === 'joint') store.select({ kind: 'wall', id: h.id }); else if (!(store.sel && store.sel.id === h.id && h.pt)) store.select({ kind: h.kind, id: h.id });
         this.drag = { kind: h.kind, start: p, last: p, data: h, moved: false, screen: s };
+        if (h.kind === 'room' && h.pt && h.pt.y === -9) { const dd = this.drag; clearTimeout(this.lpTimer); this.lpTimer = setTimeout(() => { if (this.drag !== dd || dd.moved) return; const r = store.p.rooms.find(q => q.id === h.id); if (!r || r.pts.length <= 3) { this.hooks.toast?.('An area needs at least 3 points'); return; } this.drag = null; store.mutate(p => { const rr = p.rooms.find(q => q.id === h.id); rr?.pts.splice(h.pt!.x, 1); }); navigator.vibrate?.(30); this.hooks.toast?.('Point removed'); this.redraw(); }, 550); }
       } else if (store.p.background && store.sel?.kind === 'background' && !store.p.background.locked) {
         this.drag = { kind: 'background', start: p, last: p, moved: false, screen: s };
       } else { this.drag = { kind: 'pan-select', start: p, last: p, moved: false, screen: s }; }
@@ -194,7 +196,7 @@ export class PlanView {
     const P = store.p;
     switch (d.kind) {
       case 'pan': case 'pan-select': { this.v.cx -= (s.x - d.screen.x) / this.v.scale; this.v.cy -= (s.y - d.screen.y) / this.v.scale; d.screen = s; this.redraw(); return; }
-      case 'tap': { this.cursor = this.toolSnap(p); if (this.wallStart && this.cursor) this.lastDir = Math.atan2(this.cursor.y - this.wallStart.y, this.cursor.x - this.wallStart.x); this.hooks.onDraftChange(); this.redraw(); return; }
+      case 'tap': { if (this.tool === 'room' && !this.roomPts.length) { this.rectDraft = { a: this.toolSnap(d.start), b: this.toolSnap(p) }; this.redraw(); return; } this.cursor = this.toolSnap(p); if (this.wallStart && this.cursor) this.lastDir = Math.atan2(this.cursor.y - this.wallStart.y, this.cursor.x - this.wallStart.x); this.hooks.onDraftChange(); this.redraw(); return; }
       case 'joint': {
         const pt0 = d.data.pt as Pt; const q = this.snapPoint(p, null, d.data.id);
         for (const w of P.walls) { if (dist(w.a, pt0) < 1e-4) w.a = { ...q }; if (dist(w.b, pt0) < 1e-4) w.b = { ...q }; }
@@ -253,10 +255,12 @@ export class PlanView {
     else if (e.pointerType === 'touch' && !this.pointers.has(e.pointerId)) return;
     this.pointers.delete(e.pointerId);
     if (this.pinch) { if (this.pointers.size < 2) { this.pinch = null; this.drag = null; } return; }
-    const d = this.drag; this.drag = null; if (!d) return;
+    clearTimeout(this.lpTimer); const d = this.drag; this.drag = null; if (!d) return;
     if (d.moved) { if (!['pan', 'pan-select', 'tap'].includes(d.kind)) store.end(); if (d.kind !== 'tap') return; }
     if (cancel) return;
     if (d.kind === 'pan-select' && !d.moved) { store.select(null); return; }
+    if (d.kind === 'room' && !d.moved && d.data?.pt?.y === -8) { const i = d.data.pt.x; store.mutate(p => { const r = p.rooms.find(q => q.id === d.data.id); if (r) { const a = r.pts[i], b = r.pts[(i + 1) % r.pts.length]; r.pts.splice(i + 1, 0, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }); } }); this.hooks.toast?.('Point added — drag it into place. Press and hold a point to remove it.'); return; }
+    if (d.kind === 'tap' && this.rectDraft) { const r = this.rectDraft; this.rectDraft = null; if (Math.abs(r.a.x - r.b.x) > 0.3 && Math.abs(r.a.y - r.b.y) > 0.3) { this.roomPts = [{ x: r.a.x, y: r.a.y }, { x: r.b.x, y: r.a.y }, { x: r.b.x, y: r.b.y }, { x: r.a.x, y: r.b.y }]; this.finishRoom(); } else this.redraw(); return; }
     if (d.kind === 'tap') { const s = this.sp(e); this.onTap(this.toolSnap(this.toWorld(s.x, s.y)), this.toWorld(s.x, s.y)); }
   }
 
@@ -317,6 +321,9 @@ export class PlanView {
   }
   fitBackground() { const bg = store.p.background; if (!bg) return; this.fit(); }
   addWall(a: Pt, b: Pt) {
+    if (this.fenceKind) { const pr = OBJECT_PRESETS[this.fenceKind] || OBJECT_PRESETS.box; const L = dist(a, b); if (L < 0.05) return null as any;
+      const o: Obj = { id: uid(), kind: this.fenceKind, name: this.fenceKind === 'fence-alum' ? 'Aluminum fence' : 'Fence', x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, w: L, d: pr.d, h: pr.h, elev: 0, rot: Math.atan2(b.y - a.y, b.x - a.x), color: pr.color, finish: pr.finish || 'satin' };
+      store.mutate(p => p.objects.push(o)); this.chainCount++; this.lastDir = o.rot; return null as any; }
     const D = store.p.defaults; const w: Wall = { id: uid(), a: { ...a }, b: { ...b }, thickness: D.wallThickness, height: D.wallHeight, color: '#f4f1ea' };
     store.mutate(p => p.walls.push(w)); this.chainCount++; this.lastDir = Math.atan2(b.y - a.y, b.x - a.x); return w;
   }
@@ -327,6 +334,7 @@ export class PlanView {
   }
   finishWall() { this.wallStart = null; this.chainCount = 0; this.hooks.onDraftChange(); this.redraw(); }
   roomPreset: { name: string; floor: string; outdoor: boolean } | null = null;
+  rectDraft: { a: Pt; b: Pt } | null = null; lpTimer: any = 0; eraser = false; fenceKind: string | null = null; onErase: ((s: { kind: any; id: string }) => void) | null = null;
   finishRoom() {
     if (this.roomPts.length >= 3) { const pts = this.roomPts; const n = store.p.rooms.length + 1; const pr = this.roomPreset; const same = pr ? store.p.rooms.filter(x => x.name.startsWith(pr.name)).length : 0; const r = { id: uid(), name: pr ? pr.name + (same ? ' ' + (same + 1) : '') : `Room ${n}`, pts, floor: pr ? pr.floor : 'tile', ceilingHeight: store.p.defaults.ceiling, showCeiling: !pr, outdoor: pr ? true : undefined };
       store.mutate(p => p.rooms.push(r)); store.select({ kind: 'room', id: r.id }); }
@@ -368,6 +376,8 @@ export class PlanView {
       const m = this.toScreen({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }); label(c, m.x, m.y - 16, fmtLen(dist(a, b)), '#d9480f');
       c.restore(); c.save(); this.applyXf(c);
     }
+    if (this.rectDraft) { const r = this.rectDraft; c.fillStyle = '#1971c233'; c.strokeStyle = '#1971c2'; c.lineWidth = 2 * px; c.fillRect(Math.min(r.a.x, r.b.x), Math.min(r.a.y, r.b.y), Math.abs(r.b.x - r.a.x), Math.abs(r.b.y - r.a.y)); c.strokeRect(Math.min(r.a.x, r.b.x), Math.min(r.a.y, r.b.y), Math.abs(r.b.x - r.a.x), Math.abs(r.b.y - r.a.y));
+      c.save(); c.fillStyle = '#1971c2'; c.font = `bold ${13 * px}px system-ui`; c.textAlign = 'center'; c.fillText(`${fmtLen(Math.abs(r.b.x - r.a.x), { short: true })} × ${fmtLen(Math.abs(r.b.y - r.a.y), { short: true })}`, (r.a.x + r.b.x) / 2, (r.a.y + r.b.y) / 2); c.restore(); }
     if (this.tool === 'room' && this.roomPts.length) {
       c.strokeStyle = '#1971c2'; c.lineWidth = 2 * px; c.setLineDash([6 * px, 4 * px]); c.beginPath(); this.roomPts.forEach((q, i) => i ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y)); if (this.cursor) c.lineTo(this.cursor.x, this.cursor.y); c.stroke(); c.setLineDash([]);
       for (const q of this.roomPts) dot(c, q, 4 * px, '#1971c2');
@@ -404,7 +414,8 @@ function drawScaleBar(c: CanvasRenderingContext2D, v: ViewXf, w: number, h: numb
 export interface DrawOpts { review?: boolean; grid: boolean; dims: boolean; sel: Selection | null; underlay?: Underlay | null; redraw?: () => void; handles?: boolean; print?: boolean; bg?: boolean }
 
 /** Shared plan renderer (screen + export). */
-export function drawPlan(c: CanvasRenderingContext2D, P: Project, v: ViewXf, W: number, H: number, o: DrawOpts) {
+export function drawPlan(c: CanvasRenderingContext2D, P0: Project, v: ViewXf, W: number, H: number, o: DrawOpts) {
+  const P = visibleProject(P0);
   const px = 1 / v.scale;
   const toS = (p: Pt) => ({ x: (p.x - v.cx) * v.scale + W / 2, y: (p.y - v.cy) * v.scale + H / 2 });
   c.save(); c.translate(W / 2, H / 2); c.scale(v.scale, v.scale); c.translate(-v.cx, -v.cy);
@@ -424,7 +435,7 @@ export function drawPlan(c: CanvasRenderingContext2D, P: Project, v: ViewXf, W: 
   }
   // blueprint background
   const bg = P.background;
-  if (bg && bg.visible && o.bg !== false) {
+  if (bg && bg.visible && o.bg !== false && !(o.print && bg.inPdf === false)) {
     const im = assetImage(bg.assetId, () => o.redraw?.());
     if (im) { c.save(); c.globalAlpha = bg.opacity; c.translate(bg.x, bg.y); c.rotate(bg.rot); c.drawImage(im, 0, 0, bg.wpx * bg.mpp, bg.hpx * bg.mpp); c.restore();
       if (o.sel?.kind === 'background') { c.strokeStyle = '#1971c2'; c.lineWidth = 2 * px; c.setLineDash([8 * px, 6 * px]); c.strokeRect(bg.x, bg.y, bg.wpx * bg.mpp, bg.hpx * bg.mpp); c.setLineDash([]); } }

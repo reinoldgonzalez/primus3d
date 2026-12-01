@@ -5,9 +5,9 @@ import { View3D } from './view3d';
 import { PhotoView, PHOTO_MATS, PHOTO_SPRITES } from './photo';
 import { fmtLen, fmtArea, parseLen, setUnits, getUnits, fmtAngle, FT, IN } from './units';
 import { saveProject, listProjects, loadProject, deleteProject, lastProjectId, exportProjectJSON, importProjectJSON, requestPersist } from './storage';
-import { blueprintToImageBlob, scanFormat, loadScanObject, parseRoomPlanJSON, detectArchFromScene, applyArch, pdfPageScores, blobToCanvas } from './importers';
+import { blueprintToImageBlob, scanFormat, loadScanObject, parseRoomPlanJSON, detectArchFromScene, applyArch, pdfPageScores, blobToCanvas, type PdfText } from './importers';
 import { isPhotoOfPaper, warpQuad, Quad } from './perspective';
-import { warmOcr, analyze, cropPage, prepare, cropToDrawing, readAreaTable, footprintPx, deskew, lineDensity, looksLikePlan, Detection } from './autoconvert';
+import { warmOcr, analyze, cropPage, prepare, cropToDrawing, readAreaTable, footprintPx, deskew, lineDensity, looksLikePlan, Detection, type OcrWord } from './autoconvert';
 import { geocodeExact, leeStreetLines, frontFromStreets, setbackIssues, lotFrame, leeStreet, SETBACK_DEFAULTS, leeFlood, leeParcel, leeParcelByStrap, leeStrapByAddress, aerialImage, leeBuildings, AERIALS, toLocal, setbacks, edgeName, lotArea } from './site';
 import { shareUrl, decodeProject, getBiz, setBiz } from './share';
 import { exportPNG, exportPDF, shareOrDownload, renderPlanCanvas, exportPermitPDF } from './export';
@@ -57,12 +57,15 @@ interface DockBtn { id: string; icon: string; label: string; on?: boolean; act: 
 function renderDock() {
   const d = $('#dock'); d.innerHTML = ''; let btns: DockBtn[] = [];
   if (view === 'plan') btns = [
-    { id: 'select', icon: '👆', label: 'Select', on: plan.tool === 'select', act: () => setTool('select') },
-    ...(store.p.background ? [{ id: 'aer', icon: store.p.background.visible ? '🙈' : '🛰️', label: store.p.background.visible ? (store.p.geo ? 'Hide aerial' : 'Hide image') : (store.p.geo ? 'Show aerial' : 'Show image'), act: () => { store.mutate(p => { if (p.background) p.background.visible = !p.background.visible; }); renderDock(); plan.redraw(); } }] : []),
-    { id: 'site', icon: '🟩', label: 'Site area', on: plan.tool === 'room' && !!plan.roomPreset, act: () => siteMenu() },
+    { id: 'select', icon: '👆', label: 'Select', on: plan.tool === 'select' && !plan.eraser, act: () => setTool('select') },
+    ...(store.p.background ? [{ id: 'aer', icon: store.p.background.visible ? '🙈' : '🛰️', label: store.p.background.visible ? (store.p.geo ? 'Hide aerial' : 'Hide image') : (store.p.geo ? 'Show aerial' : 'Show image'), act: () => { document.getElementById('aerpanel')?.remove(); store.mutate(p => { if (p.background) p.background.visible = !p.background.visible; }); renderDock(); plan.redraw(); } }] : []),
+    ...(store.p.background && store.p.background.visible ? [{ id: 'aerfade', icon: '🎚️', label: store.p.geo ? 'Aerial fade' : 'Image fade', on: !!document.getElementById('aerpanel'), act: () => aerialPanel() }] : []),
+    { id: 'site', icon: '🟩', label: 'Site area', on: (plan.tool === 'room' && !!plan.roomPreset) || (plan.tool === 'wall' && !!plan.fenceKind), act: () => siteMenu() },
+    { id: 'erase', icon: '🧽', label: plan.eraser ? 'Eraser ON' : 'Eraser', on: plan.eraser, act: () => { const on = !plan.eraser; setTool('select'); plan.eraser = on; store.select(null); renderDock(); updateHint(); toast(on ? 'Eraser: tap anything to delete it, one at a time. Tap Eraser again to stop.' : 'Eraser off'); } },
+    { id: 'layers', icon: '📋', label: 'Objects', act: () => objectsList() },
     { id: 'quick', icon: '⬛', label: 'Quick room', act: () => quickRoom() },
-    { id: 'wall', icon: '📏', label: 'Draw walls', on: plan.tool === 'wall', act: () => setTool('wall') },
-    { id: 'room', icon: '🔷', label: 'Floor / area', on: plan.tool === 'room', act: () => areaMenu() },
+    { id: 'wall', icon: '📏', label: 'Draw walls', on: plan.tool === 'wall' && !plan.fenceKind, act: () => setTool('wall') },
+    { id: 'room', icon: '🔷', label: 'Floor / area', on: plan.tool === 'room' && !plan.roomPreset, act: () => areaMenu() },
     { id: 'door', icon: '🚪', label: 'Door/window', on: ['door', 'window', 'slider', 'opening'].includes(plan.tool), act: () => openCatalog('Doors') },
     { id: 'item', icon: '🛋️', label: 'Add item', act: () => openCatalog() },
     { id: 'measure', icon: '📐', label: 'Measure', on: plan.tool === 'measure', act: () => setTool('measure') },
@@ -98,12 +101,26 @@ function renderDock() {
   if (view === 'photo' && photo.selId) d.append(h('button', { class: 'tool', onclick: () => photo.scaleSel(1.2) }, h('span', { class: 'ti' }, '➕'), h('span', { class: 'tl' }, 'Bigger')), h('button', { class: 'tool', onclick: () => photo.scaleSel(1 / 1.2) }, h('span', { class: 'ti' }, '➖'), h('span', { class: 'tl' }, 'Smaller')), h('button', { class: 'tool', onclick: () => photo.flipSel() }, h('span', { class: 'ti' }, '↔️'), h('span', { class: 'tl' }, 'Flip')), h('button', { class: 'tool danger', onclick: () => photo.deleteSel() }, h('span', { class: 'ti' }, '🗑️'), h('span', { class: 'tl' }, 'Delete')));
   if (view === 'photo' && (photo.tool === 'area' || photo.tool === 'curb') && photo.draft.length) d.append(h('button', { class: 'tool primary', onclick: () => { photo.finishDraft(); renderDock(); updateHint(); } }, h('span', { class: 'ti' }, '✅'), h('span', { class: 'tl' }, 'Done')));
 }
-function setTool(t: Tool) { if (view !== 'plan') setView('plan'); if (t !== 'room') plan.roomPreset = null; plan.setTool(t); renderDock(); updateHint(); }
+/** Floating panel: how strong the aerial / traced image shows (lines stay), and where it appears. Saved with the project. */
+function aerialPanel() {
+  const old = document.getElementById('aerpanel'); if (old) { old.remove(); renderDock(); return; } const bg = store.p.background; if (!bg) return;
+  const pct = h('b', {}, Math.round(bg.opacity * 100) + '%');
+  const sl = h('input', { type: 'range', min: '0', max: '100', step: '5', value: String(Math.round(bg.opacity * 100)), 'aria-label': 'Aerial strength' }) as HTMLInputElement;
+  sl.addEventListener('input', () => { const b = store.p.background; if (!b) return; b.opacity = +sl.value / 100; pct.textContent = sl.value + '%'; plan.redraw(); });
+  sl.addEventListener('change', () => { const v = +sl.value / 100; store.mutate(p => { if (p.background) p.background.opacity = v; }); });
+  const cb = (label: string, get: () => boolean, set: (v: boolean) => void) => { const i = h('input', { type: 'checkbox' }) as HTMLInputElement; i.checked = get(); i.addEventListener('change', () => { store.mutate(() => set(i.checked)); plan.redraw(); }); return h('label', { class: 'apchk' }, i, ' ', label); };
+  const yr = bg.year ? ` · photo from ${bg.year}` : '';
+  const el = h('div', { id: 'aerpanel' }, h('div', { class: 'aphead' }, h('span', {}, (store.p.geo ? 'Aerial' : 'Image') + ' strength ', pct), h('button', { class: 'btn', onclick: () => { el.remove(); renderDock(); } }, '✕')),
+    sl, h('div', { class: 'aprow' }, cb('On the 3D ground', () => store.p.background?.in3d !== false, v => { if (store.p.background) store.p.background.in3d = v; }), cb('In the PDF', () => store.p.background?.inPdf !== false, v => { if (store.p.background) store.p.background.inPdf = v; })),
+    h('small', { class: 'muted' }, (bg.name || '') + yr + ' · your traced lines always stay'));
+  $('#stage').append(el); renderDock();
+}
+function setTool(t: Tool) { if (view !== 'plan') setView('plan'); if (t !== 'select' && store.sel) store.select(null); if (t !== 'room') plan.roomPreset = null; plan.eraser = false; plan.fenceKind = null; plan.setTool(t); renderDock(); updateHint(); }
 
 const HINTS: Record<string, string> = {
   select: 'Tap anything to select it. Drag to move. Drag the round handles to resize. Pinch to zoom, drag empty space to pan.',
   wall: 'Tap where the wall starts, then tap each corner. Type an exact length below. Tap the first point or ✓ Done to finish.',
-  room: 'Tap the corners of the floor/area. Tap the first corner to close it. Or tap “Fill inside walls”.',
+  room: 'Drag a rectangle, or tap the corners of the floor/area (tap the first corner to close it). Or tap “Fill inside walls”.',
   door: 'Tap on a wall to place it. Drag it along the wall after.', window: 'Tap on a wall to place it.', slider: 'Tap on a wall to place it.', opening: 'Tap on a wall to place it.',
   measure: 'Tap two points to measure between them.', calibrate: 'Tap both ends of something with a known length on the blueprint (like a dimension line), then type the real length.',
   object: 'Tap where to place it.',
@@ -111,7 +128,7 @@ const HINTS: Record<string, string> = {
 function updateHint() {
   app.classList.toggle('calib', (view === 'plan' && plan.tool === 'calibrate') || (view === '3d' && (v3.tool === 'calScan' || v3.tool === 'floorScan')));
   const el = $('#hint'); let t = '';
-  if (view === 'plan') { t = HINTS[plan.tool] || ''; if (plan.tool === 'wall' && plan.wallStart) t = 'Tap the next corner, or type the length below and press Add.'; if (plan.tool === 'calibrate' && plan.calA) t = 'Now tap the other end of the known length.'; if (!store.p.walls.length && plan.tool === 'select' && store.p.scan) t = 'The dark lines are a slice through your scan. Use 📏 Draw walls to trace over them (Scan settings: ☰ menu).'; else if (!store.p.walls.length && !store.p.rooms.length && plan.tool === 'select' && !store.p.background) t = 'Start with ⬛ Quick room (type the size) or 📏 Draw walls. Tip: ☰ menu has blueprint, scan and templates.'; }
+  if (view === 'plan') { t = HINTS[plan.tool] || ''; if (plan.tool === 'wall' && plan.wallStart) t = 'Tap the next corner, or type the length below and press Add.'; if (plan.tool === 'calibrate' && plan.calA) t = 'Now tap the other end of the known length.'; if (plan.tool === 'room' && plan.roomPreset) t = `${plan.roomPreset.name}: drag a rectangle, or tap each corner (tap the first corner or ✅ Done to finish). Snaps to lot lines and the house.`; if (plan.tool === 'wall' && plan.fenceKind) t = 'Fence: tap where it starts, then each corner. ✅ Done to finish.'; if (plan.eraser) t = 'Eraser: tap anything to delete it, one at a time. Tap 🧽 again to stop.'; if (!store.p.walls.length && plan.tool === 'select' && store.p.scan) t = 'The dark lines are a slice through your scan. Use 📏 Draw walls to trace over them (Scan settings: ☰ menu).'; else if (!store.p.walls.length && !store.p.rooms.length && plan.tool === 'select' && !store.p.background) t = 'Start with ⬛ Quick room (type the size) or 📏 Draw walls. Tip: ☰ menu has blueprint, scan and templates.'; }
   else if (view === '3d') t = v3.tool === 'measure' ? 'Tap two points on the model or scan to measure.' : v3.tool === 'calScan' ? 'Tap two points on the scan whose real distance you know.' : v3.tool === 'floorScan' ? 'Tap a spot on the scan floor.' : 'One finger: orbit · two fingers: zoom/pan · tap to select, drag a selected item to move it.';
   else if (view === 'walk') t = 'Left pad: walk · drag on screen: look around. Keyboard: W A S D + mouse.';
   else t = photo.tool === 'area' ? 'Tap around the area to fill. Tap the first point or ✅ Done to finish.' : photo.tool === 'curb' ? 'Tap along the curb line, then ✅ Done.' : photo.tool === 'horizon' ? 'Drag to where the ground meets the horizon (sets perspective).' : photo.tool === 'sprite' ? 'Tap on the photo to place it.' : 'Tap an item to select · drag to move · pinch to resize. Hold 👁️ to see the before photo.';
@@ -156,6 +173,38 @@ function duplicate() {
   const s = store.sel; if (!s) return; const it = findSel(store.p, s); const off = 2 * FT;
   if (s.kind === 'object') { const o = { ...it, id: uid(), x: it.x + off, y: it.y + off }; store.mutate(p => p.objects.push(o)); store.select({ kind: 'object', id: o.id }); }
   if (s.kind === 'room') { const r = { ...it, id: uid(), name: it.name + ' copy', pts: it.pts.map((q: Pt) => ({ x: q.x + off, y: q.y + off })) }; store.mutate(p => p.rooms.push(r)); store.select({ kind: 'room', id: r.id }); }
+}
+function itemName(kind: string, id: string): string {
+  const P = store.p; if (kind === 'wall') { const w = P.walls.find(x => x.id === id); return w ? `Wall ${fmtLen(wallLen(w), { short: true })}` : 'Wall'; }
+  if (kind === 'opening') { const o = P.openings.find(x => x.id === id); return o ? `${o.kind === 'window' ? 'Window' : o.kind === 'slider' ? 'Slider' : o.kind === 'opening' ? 'Opening' : 'Door'} ${fmtLen(o.width, { short: true })}` : 'Door'; }
+  if (kind === 'room') { const r = P.rooms.find(x => x.id === id); return r ? `${r.name} ${fmtArea(polyArea(r.pts))}` : 'Area'; }
+  if (kind === 'object') return P.objects.find(x => x.id === id)?.name || 'Item'; if (kind === 'measure') return 'Measurement'; return kind;
+}
+/** Delete exactly one thing (a real delete, not an undo step back). */
+function deleteItem(kind: string, id: string) {
+  store.mutate(p => {
+    if (kind === 'wall') { p.walls = p.walls.filter(w => w.id !== id); p.openings = p.openings.filter(o => o.wallId !== id); }
+    if (kind === 'opening') p.openings = p.openings.filter(o => o.id !== id);
+    if (kind === 'room') p.rooms = p.rooms.filter(o => o.id !== id);
+    if (kind === 'object') p.objects = p.objects.filter(o => o.id !== id);
+    if (kind === 'measure') p.measures = p.measures.filter(o => o.id !== id);
+  });
+  if (store.sel?.id === id) store.select(null);
+}
+plan.onErase = s => { const n = itemName(s.kind, s.id); deleteItem(s.kind, s.id); toast(`Erased: ${n}`, 1800); };
+/** Everything in the design, grouped, with hide/show and delete per item. */
+function objectsList() {
+  const P = store.p; const body = h('div', { class: 'objlist' });
+  const groups: [string, string, { id: string; hidden?: boolean }[]][] = [['room', 'Floors & site areas', P.rooms], ['object', 'Items', P.objects], ['opening', 'Doors & windows', P.openings], ['wall', 'Walls', P.walls], ['measure', 'Measurements', P.measures as any]];
+  const render = () => { body.innerHTML = ''; for (const [kind, title, list] of groups) { const L = (store.p as any)[kind === 'room' ? 'rooms' : kind === 'object' ? 'objects' : kind === 'opening' ? 'openings' : kind === 'wall' ? 'walls' : 'measures'] as { id: string; hidden?: boolean }[]; if (!L.length) continue;
+    body.append(h('h4', {}, `${title} (${L.length})`));
+    for (const it of L) { const row = h('div', { class: 'objrow' + (it.hidden ? ' off' : '') },
+      h('button', { class: 'oname', onclick: () => { closeModal(); setView('plan'); if (!it.hidden) store.select({ kind: kind as any, id: it.id }); } }, itemName(kind, it.id)),
+      kind !== 'measure' ? h('button', { class: 'btn', title: it.hidden ? 'Show' : 'Hide', 'aria-label': it.hidden ? 'Show' : 'Hide', onclick: () => { store.mutate(p => { const x = ((p as any)[kind === 'room' ? 'rooms' : kind === 'object' ? 'objects' : kind === 'opening' ? 'openings' : 'walls'] as any[]).find(q => q.id === it.id); if (x) x.hidden = !x.hidden; }); if (store.sel?.id === it.id) store.select(null); render(); } }, it.hidden ? '🙈' : '👁️') : null,
+      h('button', { class: 'btn danger', title: 'Delete', 'aria-label': 'Delete', onclick: () => { deleteItem(kind, it.id); render(); } }, '🗑️'));
+      body.append(row); } }
+    if (!body.childElementCount) body.append(h('p', { class: 'muted' }, 'Nothing drawn yet.')); };
+  render(); modal('Objects', h('div', {}, h('p', { class: 'muted' }, '👁️ hide/show · 🗑️ delete one item · tap a name to select it.'), body), [{ label: 'Done', primary: true, value: true }], { wide: true });
 }
 function deleteSel() {
   const s = store.sel; if (!s) return;
@@ -431,12 +480,13 @@ function addRect(W: number, L: number, name: string, kind: 'room' | 'floor' | 'o
   toast(`${name}: ${fmtArea(W * L)}. Add doors with 🚪.`);
   return room;
 }
-const SITE_PRESETS: [string, string, string][] = [['Driveway', 'concrete', '🚗'], ['Walkway', 'pavers', '🚶'], ['Patio', 'pavers', '🪑'], ['Pool deck', 'travertine', '🏊'], ['Lawn / sod', 'grass', '🌱'], ['Planting bed', 'mulch', '🌺'], ['Mulch', 'mulch', '🟫'], ['Gravel', 'rock', '🪨'], ['Concrete pad', 'concrete', '⬜']];
+const SITE_PRESETS: [string, string, string][] = [['Fence line', 'fence', '🚧'], ['Aluminum fence', 'fence', '⛓️'], ['Driveway', 'concrete', '🚗'], ['Walkway', 'pavers', '🚶'], ['Patio', 'pavers', '🪑'], ['Pool deck', 'travertine', '🏊'], ['Lawn / sod', 'grass', '🌱'], ['Planting bed', 'mulch', '🌺'], ['Mulch', 'mulch', '🟫'], ['Gravel', 'rock', '🪨'], ['Concrete pad', 'concrete', '⬜']];
 async function siteMenu() {
   const r = await modal('Site area', h('div', {}, h('p', { class: 'muted' }, 'Pick what it is, then tap its corners on the aerial (tap the first corner or ✅ Done to finish). Corners snap to lot lines and the house.'),
     h('div', { class: 'menu' }, ...SITE_PRESETS.map(([n, f, i]) => h('button', { class: 'mi', onclick: () => closeModal(n) }, h('span', { class: 'mii' }, i), n)))), []);
+  if (r === 'Fence line' || r === 'Aluminum fence') { setTool('wall'); plan.fenceKind = r === 'Fence line' ? 'fence' : 'fence-alum'; renderDock(); updateHint(); return; }
   const pr = SITE_PRESETS.find(x => x[0] === r); if (!pr) return;
-  plan.roomPreset = { name: pr[0], floor: pr[1], outdoor: true }; setTool('room'); renderDock(); toast(`${pr[0]}: tap the corners`, 3000);
+  plan.roomPreset = { name: pr[0], floor: pr[1], outdoor: true }; setTool('room'); renderDock(); updateHint();
 }
 async function areaMenu() {
   plan.roomPreset = null;
@@ -640,7 +690,7 @@ function lidarHelp() {
 }
 let progressEl: HTMLElement | null = null;
 function progress(title: string) { progressEl = h('p', { class: 'prog' }, 'Starting…'); modal(title, h('div', {}, h('div', { class: 'spinner' }), progressEl, h('p', { class: 'muted' }, 'Runs on this device. Free — no upload, no subscription.')), []); return (s: string) => { if (progressEl) progressEl.textContent = s; }; }
-let lastPdf: File | null = null; let lastUpload: File | null = null;
+let lastDetCv: HTMLCanvasElement | null = null; let lastPpi = 0; let lastPdf: File | null = null; let lastUpload: File | null = null;
 /** 4 draggable corners over the picture: crop to the plan and straighten a photo taken at an angle. */
 async function cropQuadUI(cv: HTMLCanvasElement, q0: Quad | null): Promise<Quad | null | 'whole'> {
   const W = cv.width, H = cv.height; const box = Math.min(window.innerWidth - 60, 560), sc = Math.min(box / W, (window.innerHeight * 0.55) / H); const dw = Math.round(W * sc), dh = Math.round(H * sc);
@@ -658,6 +708,16 @@ async function cropQuadUI(cv: HTMLCanvasElement, q0: Quad | null): Promise<Quad 
     [{ label: 'Use whole picture', value: 'whole' }, { label: '✓ Use this area', primary: true, value: 'ok' }], { wide: true });
   return r === 'ok' ? q : r === 'whole' ? 'whole' : null;
 }
+/** PDF text-layer items (rendered-page pixels) → words in the cropped, straightened drawing's pixels. */
+function mapPdfText(texts: PdfText[], off: { x: number; y: number } | undefined, box: { x: number; y: number; w: number; h: number } | null, sc: number, deg: number, cw: number, ch: number, W: number, H: number): OcrWord[] {
+  const out: OcrWord[] = []; const a = -deg * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
+  const map = (x: number, y: number) => { x -= off?.x || 0; y -= off?.y || 0; if (box) { x = (x - box.x) * sc; y = (y - box.y) * sc; } if (deg) { const dx = x - cw / 2, dy = y - ch / 2; x = dx * ca - dy * sa + cw / 2; y = dx * sa + dy * ca + ch / 2; } return { x, y }; };
+  texts.forEach((t, li) => { const p0 = map(t.x0, t.y0), p1 = map(t.x1, t.y1); const x0 = Math.min(p0.x, p1.x), x1 = Math.max(p0.x, p1.x), y0 = Math.min(p0.y, p1.y), y1 = Math.max(p0.y, p1.y);
+    if (x1 < 0 || y1 < 0 || x0 > W || y0 > H) return;
+    if (t.vert) { out.push({ text: t.str, x0, y0, x1, y1, line: li, conf: 99, vert: true }); return; }
+    const parts = t.str.split(/\s+/); const n = t.str.length || 1; let c = 0; for (const w of parts) { const i0 = t.str.indexOf(w, c); c = i0 + w.length; out.push({ text: w, x0: x0 + (x1 - x0) * i0 / n, x1: x0 + (x1 - x0) * c / n, y0, y1, line: li, conf: 99 }); } });
+  return out;
+}
 async function autoConvert(f: File, forcePage = 0, forceCrop = false) {
   lastUpload = f; const say = progress('Converting your plan to 3D'); await new Promise(r => setTimeout(r, 30));
   try {
@@ -670,10 +730,14 @@ async function autoConvert(f: File, forcePage = 0, forceCrop = false) {
     say('Cleaning up the picture…'); await new Promise(r => setTimeout(r, 0));
     const pg = cropPage(raw0); const pre = prepare(pg.cv); const cr = cropToDrawing(pre.cv, 2400, pg.notes.length > 0); const notes = [...pg.notes, ...pre.notes, ...cr.notes];
     const { cv, deg } = deskew(cr.cv);
-    const det = await analyze(cv, { onProgress: say }); (det as any).notes = notes;
-    if (det.scaleFrom === 'guess' && det.walls.length) { // read the BUILDING AREA table and size the house from it
-      try { say('Reading the area table…'); const T = await readAreaTable(pre.cv, cr.box, say); (det as any).areaTable = T; const target = T ? (T.ac && T.garage ? T.ac + T.garage : T.underRoof ? T.underRoof - (T.lanai || 0) - (T.entry || 0) : 0) : 0; const px = footprintPx(det);
-        if (T && target > 300 && px > 0) { const m = Math.sqrt(target * FT * FT / px); if (m / det.mpp > 0.5 && m / det.mpp < 2) { det.mpp = m; det.scaleFrom = 'area'; det.scaleNote = `from the plan's area table (${T.text} sq ft) — please check one wall`; } } } catch (e) { console.warn(e); }
+    const pdfWords = mapPdfText(res.texts || [], pg.off, cr.box, cr.sc || 1, deg, cr.cv.width, cr.cv.height, cv.width, cv.height); if (pdfWords.length >= 3) notes.push('text read from the PDF itself (exact)');
+    lastDetCv = cv; const det = await analyze(cv, { onProgress: say, pdfWords }); (det as any).notes = notes;
+    // vector PDF with a printed drawing scale ("SCALE: 1/4" = 1'-0"") and no readable dimensions: use the sheet scale
+    const ppi = res.pdfScale ? 72 * res.pdfScale * (cr.sc || 1) : 0; lastPpi = ppi;
+    if (det.scaleFrom === 'guess' && ppi && res.texts?.length) { const sm = /SCALE\s*:?\s*(\d+)\s*\/\s*(\d+)\s*["”″]?\s*=\s*1\s*['’′]/i.exec(res.texts.map(t => t.str).join(' ')); if (sm) { const sIn = +sm[1] / +sm[2]; if (sIn > 0.05 && sIn <= 1) { det.mpp = FT / (sIn * ppi); det.scaleFrom = 'area'; det.scaleNote = `from the sheet's scale note (${sm[1]}/${sm[2]}" = 1') — please check one wall`; } } }
+    if (det.walls.length) { // read the BUILDING AREA table: cross-check, and size the house from it when no dimension was readable
+      try { say('Reading the area table…'); const T = await readAreaTable(pre.cv, cr.box, say); (det as any).areaTable = T; if (det.scaleFrom !== 'guess') throw 0; const target = T ? (T.ac && T.garage ? T.ac + T.garage : T.underRoof ? T.underRoof - (T.lanai || 0) - (T.entry || 0) : 0) : 0; const px = footprintPx(det);
+        if (T && target > 300 && px > 0) { const m = Math.sqrt(target * FT * FT / px); if (m / det.mpp > 0.5 && m / det.mpp < 2) { det.mpp = m; det.scaleFrom = 'area'; det.scaleNote = `from the plan's area table (${T.text} sq ft) — please check one wall`; } } } catch (e) { if (e) console.warn(e); }
     }
     const blob: Blob = cv !== raw0 ? await new Promise(r => cv.toBlob(b => r(b!), 'image/jpeg', 0.9)) : res.blob;
     closeModal();
@@ -759,15 +823,20 @@ function renderReviewBar() {
   const d = review.det; const longest = d.longestDim;
   if (!bar.dataset.init) { bar.dataset.init = '1'; if (window.innerWidth < 560) bar.classList.add('mini'); }
   bar.append(h('div', { class: 'rbtxt' }, h('b', { onclick: () => bar!.classList.toggle('mini') }, `Found ${P.walls.length} walls · ${nd} doors · ${nw} windows · ${P.rooms.length} rooms${area ? ' (' + fmtArea(area) + ')' : ''}`),
+    review.needScale && d.askDim && d.askDim.px ? h('div', { class: 'askdim' }, dimCrop(d.askDim) ? h('img', { src: dimCrop(d.askDim, 220), alt: d.askDim.text }) : null, h('div', {}, h('strong', {}, `Is this ${fmtLen(d.askDim.m)}?`), h('div', { class: 'row' },
+      h('button', { class: 'btn primary', onclick: () => scaleFromDim(d.askDim!.m, d.askDim!.px, `${d.askDim!.text}, confirmed by you`) }, '✓ Yes'),
+      h('button', { class: 'btn', onclick: async () => { const s = await prompt('Dimension', 'What does it say?', d.askDim!.text, 'Examples: 52\' 0"  ·  52-0'); const v = s ? parseLen(s) : 0; if (v) scaleFromDim(v, d.askDim!.px, `${fmtLen(v)}, typed by you`); } }, '✏️ Fix number'),
+      h('button', { class: 'btn', onclick: () => pickDimUI() }, 'Other')))) : null,
     review.needScale ? h('div', { class: 'warn' }, `⚠️ Scale not confirmed (${d.scaleNote.replace(/ — please.*$/, '')}). Tap a wall and type its real length${longest && d.dims.length >= 2 && longest.m < 25 ? ` (longest dimension read: ${longest.text})` : ' — e.g. the overall width written on the plan'}.`) : h('div', { class: 'ok' }, `✓ Scale ${d.scaleNote}`),
-    (d as any).areaTable ? h('small', {}, `Plan's area table: ${(d as any).areaTable.text} sq ft · closed-in area of the walls now: ${Math.round(footprintPx(d) * d.mpp * d.mpp / (FT * FT)).toLocaleString()} sq ft`) : null,
+    (d as any).areaTable ? (() => { const T = (d as any).areaTable; const now = Math.round(footprintPx(d) * d.mpp * d.mpp / (FT * FT)); const tgt = T.ac && T.garage ? T.ac + T.garage : T.underRoof ? T.underRoof - (T.lanai || 0) - (T.entry || 0) : 0; const off = tgt ? now / tgt - 1 : 0;
+      return h('small', { class: Math.abs(off) > 0.15 ? 'warn' : '' }, `Plan's area table: ${T.text} sq ft · closed-in area of the walls now: ${now.toLocaleString()} sq ft${tgt ? (Math.abs(off) > 0.15 ? ` — ${Math.round(off * 100)}% off the table's ${tgt.toLocaleString()} (A/C + garage), check the scale` : ` ✓ matches the table's ${tgt.toLocaleString()} (A/C + garage) within ${Math.max(1, Math.round(Math.abs(off) * 100))}%`) : ''}`); })() : null,
     d.walls.length > 120 ? h('div', { class: 'warn' }, `⚠️ ${d.walls.length} wall pieces — this drawing is busy (scan, hatching or notes). Tip: screenshot only the floor plan and upload that, or tap Undo and trace it: 📏 set the scale, then Draw walls over it.`) : null,
     d.elevations ? h('div', { class: 'warn' }, '⚠️ This page has elevation drawings (side views). Only floor-plan lines become walls — for best results upload the floor plan page by itself.') : null,
     d.ceiling ? h('small', {}, `Walls set to ${fmtLen(d.ceiling, { short: true })} (ceiling height read from the plan)`) : null,
     h('small', {}, 'Red = walls · blue = doors · green = windows. Tap a wall to fix or delete it.')),
     h('div', { class: 'rbbtns' },
       h('button', { class: 'btn primary', onclick: () => finishReview() }, '✓ Looks right'),
-      h('button', { class: 'btn', onclick: () => { review!.scaleWall = true; toast('Tap a wall whose length you know'); } }, '📏 Scale'),
+      h('button', { class: 'btn', onclick: () => pickDimUI() }, '📏 Scale'),
       lastUpload ? h('button', { class: 'btn', onclick: () => { const f = lastUpload!; store.undo(); review = null; renderReviewBar(); autoConvert(f, 0, true); } }, '✂️ Crop') : null,
       review.pages > 1 && lastPdf ? h('button', { class: 'btn', onclick: async () => { const s = await prompt('Use another page', `This PDF has ${review!.pages} pages. Page number:`, String(review!.page)); const n = parseInt(s || ''); if (n) { store.undo(); review = null; renderReviewBar(); autoConvert(lastPdf!, n); } } }, `📄 Page ${review.page}/${review.pages}`) : null,
       h('button', { class: 'btn', onclick: () => { store.undo(); review = null; renderReviewBar(); toast('Conversion removed'); } }, '↺ Undo')));
@@ -787,6 +856,31 @@ store.on(async w => {
   if (s == null) { review.scaleWall = review.needScale; return; } const v = parseLen(s); if (!v) { toast('Could not read that length'); return; }
   rescaleAll(v / L); review.needScale = false; review.det.scaleNote = `set from a wall you typed (${fmtLen(v)})`; review.det.scaleFrom = 'ocr'; renderReviewBar(); toast('Scale set — everything resized.');
 });
+/** Picture of one dimension label from the analyzed plan, with its surroundings and an orange box around the text. */
+function dimCrop(b: { x0: number; y0: number; x1: number; y1: number; v?: boolean }, maxW = 260): string {
+  const src = lastDetCv; if (!src) return ''; const bw = b.x1 - b.x0, bh = b.y1 - b.y0; const v = !!b.v; const padA = (v ? bh : bw) * 0.6 + 20, padC = (v ? bw : bh) * 2 + 10;
+  const sx = Math.max(0, b.x0 - (v ? padC : padA)), sy = Math.max(0, b.y0 - (v ? padA : padC)), sw = Math.min(src.width - sx, bw + 2 * (v ? padC : padA)), sh = Math.min(src.height - sy, bh + 2 * (v ? padA : padC));
+  const rw = v ? sh : sw, rh = v ? sw : sh; const s = Math.min(3, maxW / rw); const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(rw * s)); c.height = Math.max(1, Math.round(rh * s)); const x = c.getContext('2d')!;
+  x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.translate(c.width / 2, c.height / 2); if (v) x.rotate(-Math.PI / 2); x.scale(s, s); x.translate(-sx - sw / 2, -sy - sh / 2); x.drawImage(src, 0, 0);
+  x.strokeStyle = '#f97316'; x.lineWidth = 2 / s; x.strokeRect(b.x0 - 3, b.y0 - 3, bw + 6, bh + 6); return c.toDataURL('image/png');
+}
+/** Set the whole conversion's scale from one dimension: its real length m (meters) spans px pixels of the analyzed picture. */
+function scaleFromDim(m: number, px: number, label: string) { if (px) setMpp(m / px, label); }
+function setMpp(newMpp: number, label: string) {
+  if (!review) return; const f = newMpp / review.det.mpp; if (!isFinite(f) || f <= 0) return;
+  rescaleAll(f); review.det.mpp = newMpp; review.needScale = false; review.scaleWall = false; review.det.scaleFrom = 'ocr'; review.det.scaleNote = `set from ${label}`; review.det.askDim = null; renderReviewBar(); toast('Scale set — everything resized.');
+}
+async function pickDimUI() {
+  const d = review?.det; const cands = (d?.cands || []).filter(c => c.px > 0).slice(0, 12); if (!d) return;
+  if (!cands.length && !lastPpi) { review!.scaleWall = true; toast('Tap a wall whose length you know'); return; }
+  const grid = h('div', { class: 'dimgrid' }); let pick: any = null;
+  for (const c of cands) { const img = dimCrop(c, 150); grid.append(h('button', { class: 'dimcand', onclick: () => { pick = c; closeModal('pick'); } }, img ? h('img', { src: img, alt: c.text || 'dimension' }) : null, h('span', {}, c.text || '?'))); }
+  const chips = lastPpi ? h('div', { class: 'chips' }, h('small', { class: 'muted' }, 'Or the drawing scale printed on the sheet:'), ...[[1, 8], [3, 16], [1, 4], [3, 8], [1, 2]].map(([a, b]) => h('button', { class: 'btn', onclick: () => { closeModal(null); setMpp(FT / ((a / b) * lastPpi), `the drawing scale ${a}/${b}" = 1'`); } }, `${a}/${b}" = 1'`))) : null;
+  const r = await modal('Which number do you know?', h('div', {}, h('p', { class: 'muted' }, 'Tap a dimension written on the plan (best: the longest overall one). You can fix the number next.'), grid, chips), [{ label: 'Tap a wall instead', value: 'wall' }, { label: 'Cancel', value: null }], { wide: true });
+  if (r === 'wall') { review!.scaleWall = true; toast('Tap a wall whose length you know'); return; }
+  if (!pick) return; const s = await prompt('Dimension', 'What does this dimension say?', pick.text || '', 'Examples: 52\' 0"  ·  52-0  ·  15.8m'); if (s == null) return; const v = parseLen(s); if (!v) { toast('Could not read that length'); return; }
+  scaleFromDim(v, pick.px, `a dimension you picked (${fmtLen(v)})`);
+}
 function rescaleAll(f: number) {
   const S = (q: Pt) => ({ x: snapIn(q.x * f), y: snapIn(q.y * f) });
   store.mutate(p => {
@@ -828,7 +922,7 @@ async function startFromAddress() {
     store.mutate(p => {
       p.address = q; if (/^Untitled/.test(p.name)) p.name = q.split(',')[0]; p.geo = { lat: o.lat, lon: o.lon, address: g.label, parcel, source: [lot ? 'Lot: Lee County Property Appraiser parcels' : '', bld.length ? 'House: Lee County GIS building footprints' : '', air ? 'Aerial: ' + air.src.label.replace(/ \(.*/, '') : '', 'Address: ' + g.how].filter(Boolean).join(' · ') } as any; p.northDeg = 0; if (flood) (p as any).flood = { ...((p as any).flood || {}), ...flood };
       if (lot) { p.lot = lot.map(q2 => ({ x: snapIn(q2.x), y: snapIn(q2.y) })); const fs = frontFromStreets(p.lot!, streets, leeStreet(q).replace(/^\d+ /, '')); (p as any).lotFront = fs >= 0 ? fs : guessFront(p.lot!); (p as any).frontFrom = fs >= 0 ? 'street' : 'guess'; }
-      if (air) { const id = uid(); store.assets.set(id, air.blob); p.background = { assetId: id, x: -ext / 2, y: -ext / 2, mpp: ext / air.px, rot: 0, opacity: 0.9, wpx: air.px, hpx: air.px, locked: true, visible: true, name: air.src.label }; (p as any).aerialExt = ext; }
+      if (air) { const id = uid(); store.assets.set(id, air.blob); p.background = { assetId: id, x: -ext / 2, y: -ext / 2, mpp: ext / air.px, rot: 0, opacity: 0.9, wpx: air.px, hpx: air.px, locked: true, visible: true, name: air.src.label, year: +(/(\d{4})/.exec(air.src.label)?.[1] || 0) || undefined, source: air.src.id }; (p as any).aerialExt = ext; }
       for (const b of bld) { // existing building → editable walls on the footprint (outside face), plus a floor
         let pts = b.pts.map(q2 => ({ x: snapIn(q2.x), y: snapIn(q2.y) })); if (polySignedArea(pts) < 0) pts = pts.reverse();
         const cl = insetPoly(pts, T / 2); const stories = Math.max(1, +b.info?.MaxStories || 1);
@@ -838,6 +932,8 @@ async function startFromAddress() {
       }
     });
     fitDirty = true; setView('plan'); plan.fit();
+    { const yr = store.p.background?.year; const built = Math.max(0, ...bld.map(b => +b.info?.ActualYearBuilt || 0)); if (yr && built > yr) setTimeout(() => toast(`⚠️ The aerial photo is from ${yr} but the house was built in ${built} — it may not show in the photo. Try another aerial in ☰ menu, or trace from the plan.`, 9000), 6500);
+      else if (yr && lot && !bld.length) setTimeout(() => toast(`ℹ️ Aerial photo from ${yr}. The county has no house on this lot yet — if it was built after ${yr} it won't be in the photo.`, 8000), 6500); }
     const L = store.p.lot; const eds = L ? L.map((a, i) => dist(a, L[(i + 1) % L.length])).filter(d => d >= 3) : []; const dims = eds.length && eds.length <= 4 ? eds.map(d => fmtLen(d, { short: true })).join(' × ') : eds.length ? `${eds.length} sides` : '';
     toast((g.exact ? '' : /not in Lee/.test(g.how) ? '⚠️ That house number is not in Lee County records — the lot shown is the nearest match. Check the address. ' : '⚠️ Only the street was found, not the house number — check the lot is right. ') + (lot ? `Lot ${fmtArea(lotArea(L!))}${dims ? ' (' + dims + ')' : ''}${bld.length ? ' · existing house added as walls' + ((store.p as any).existingInfo ? ' (' + (store.p as any).existingInfo + ')' : '') : ''}${air ? ' · aerial: ' + air.src.label : ''}. Setbacks show in orange.` : 'Aerial loaded (no parcel lines here — draw the lot with Floor/area, then “Use as lot lines”).'), 9000);
   } catch (e: any) { closeModal(); toast('Could not load: ' + (e.message || e), 7000); }
@@ -851,7 +947,7 @@ function insetPoly(P: Pt[], d: number): Pt[] {
 async function changeAerial(id: string) {
   const P = store.p; if (!P.geo) { toast('Start from an address first'); return; } localStorage.setItem('p3d-aerial', id);
   const ext = (P as any).aerialExt || 60; const say = progress('Getting the aerial'); say('Downloading…');
-  try { const air = await aerialImage(P.geo.lat, P.geo.lon, ext, id); closeModal(); const aid = uid(); store.assets.set(aid, air.blob); store.mutate(p => { p.background = { assetId: aid, x: -ext / 2, y: -ext / 2, mpp: ext / air.px, rot: 0, opacity: p.background?.opacity ?? 0.9, wpx: air.px, hpx: air.px, locked: true, visible: true, name: air.src.label }; }); toast('Aerial: ' + air.src.label + (air.src.id !== id ? ' (that one has no picture here)' : '')); }
+  try { const air = await aerialImage(P.geo.lat, P.geo.lon, ext, id); closeModal(); const aid = uid(); store.assets.set(aid, air.blob); store.mutate(p => { p.background = { assetId: aid, x: -ext / 2, y: -ext / 2, mpp: ext / air.px, rot: 0, opacity: p.background?.opacity ?? 0.9, wpx: air.px, hpx: air.px, locked: true, visible: true, name: air.src.label, year: +(/(\d{4})/.exec(air.src.label)?.[1] || 0) || undefined, source: air.src.id, in3d: p.background?.in3d, inPdf: p.background?.inPdf }; }); toast('Aerial: ' + air.src.label + (air.src.id !== id ? ' (that one has no picture here)' : '')); }
   catch (e: any) { closeModal(); toast(e.message, 5000); }
 }
 function simplifyRing(L: Pt[]) { const out: Pt[] = []; for (let i = 0; i < L.length; i++) { const a = out[out.length - 1] || L[L.length - 1], b = L[i], c = L[(i + 1) % L.length]; const cr = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x); if (dist(a, b) < 0.05) continue; if (Math.abs(cr) / (dist(a, b) * dist(b, c) + 1e-9) < 0.01) continue; out.push(b); } return out.length >= 3 ? out : L; }

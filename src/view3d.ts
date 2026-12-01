@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
-import { store, Project, Wall, wallLen, wallDir, wallOpenings, FLOORS, dist, projectOnSeg, polyArea, polyCentroid, V3, uid } from './model';
+import { store, visibleProject, Project, Wall, wallLen, wallDir, wallOpenings, FLOORS, dist, projectOnSeg, polyArea, polyCentroid, V3, uid } from './model';
 import { fmtLen, fmtArea } from './units';
 import { loadScanObject } from './importers';
 import { CAT_BY_KEY } from './catalog';
 import { roomOutline } from './model';
 let catalog3d: typeof import('./catalog3d') | null = null; let catalogLoading = false;
-import type { Underlay } from './plan';
+import { type Underlay, assetImage } from './plan';
 
 export type Mode3D = 'orbit' | 'walk';
 export type Tool3D = 'select' | 'measure' | 'calScan' | 'floorScan';
@@ -52,8 +52,21 @@ export class View3D {
   setActive(a: boolean) { this.active = a; if (a) { this.resize(); this.needsBuild = true; } }
 
   // ------------- build model -------------
+  aerial: THREE.Group | null = null; aerialKey = '';
+  /** The aerial photo (or traced image) as the 3D ground, under the house; follows Hide/Show and the "on the 3D ground" switch. */
+  syncAerial() {
+    const bg = store.p.background; const show = !!bg && bg.visible && bg.in3d !== false;
+    const key = show ? [bg!.assetId, bg!.x, bg!.y, bg!.mpp, bg!.rot, bg!.wpx, bg!.hpx].join('|') : '';
+    if (key === this.aerialKey) return;
+    if (this.aerial) { this.scene.remove(this.aerial); disposeGroup(this.aerial); this.aerial = null; } this.aerialKey = '';
+    if (!show) return; const im = assetImage(bg!.assetId, () => { this.needsBuild = true; }); if (!im) return;
+    const tex = new THREE.Texture(im); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4; tex.needsUpdate = true;
+    const w = bg!.wpx * bg!.mpp, h = bg!.hpx * bg!.mpp; const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: tex, roughness: 1 }));
+    m.rotation.x = -Math.PI / 2; m.position.set(w / 2, 0, h / 2); m.receiveShadow = true; m.name = 'aerial';
+    const g = new THREE.Group(); g.add(m); g.position.set(bg!.x, -0.003, bg!.y); g.rotation.y = -bg!.rot; this.aerial = g; this.aerialKey = key; this.scene.add(g);
+  }
   build() {
-    this.needsBuild = false; const P = store.p;
+    this.needsBuild = false; const P = visibleProject(store.p); this.syncAerial();
     disposeGroup(this.model); this.model.clear();
     const wallMat = new THREE.MeshStandardMaterial({ color: '#f4f1ea', roughness: 0.85 });
     const wallMats = new Map<string, THREE.Material>(); const wm = (c: string) => { if (!wallMats.has(c)) { const m = wallMat.clone(); (m as any).color.set(c); wallMats.set(c, m); } return wallMats.get(c)!; };

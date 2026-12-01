@@ -151,3 +151,21 @@ body.viewer #hint { display: none !important; }
 .cqh { position: absolute; width: 36px; height: 36px; margin: -18px 0 0 -18px; border-radius: 50%; background: rgba(232,89,12,.35); border: 3px solid #e8590c; touch-action: none; cursor: grab; }
 .cqh::after { content: ''; position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: #e8590c; }
 @media (max-width: 560px) { #reviewbar.mini .rbtxt > :not(b):not(.warn) { display: none; } #reviewbar .rbtxt b { cursor: pointer; } #reviewbar .rbtxt b::before { content: '▾ '; } #reviewbar.mini .rbtxt b::before { content: '▸ '; } body:has(#reviewbar) #hint, body:has(#placebar) #hint { display: none !important; } }
+/* scale confirm: "Is this 52'-0"?" with a picture of the label, and the dimension picker */
+.askdim { display: flex; gap: 10px; align-items: center; background: #fff7ed; border: 1px solid #fdba74; border-radius: 12px; padding: 8px; margin: 6px 0; }
+.askdim img { max-width: 45%; max-height: 90px; border-radius: 8px; border: 1px solid #e5e7eb; background: #fff; }
+.askdim .row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.askdim .btn, .dimcand { min-height: 44px; }
+.dimgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; max-height: 55vh; overflow: auto; }
+.dimcand { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px; border: 1px solid #d1d5db; border-radius: 10px; background: #fff; cursor: pointer; }
+.dimcand img { max-width: 100%; max-height: 80px; }
+.dimcand span { font-weight: 600; }
+#reviewbar.mini .rbtxt > .askdim { display: flex !important; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; } .chips .btn { min-height: 44px; } .chips small { width: 100%; }
+#aerpanel { position: absolute; left: 50%; transform: translateX(-50%); top: 10px; z-index: 30; width: min(92%, 380px); background: #fff; border-radius: 14px; box-shadow: 0 6px 24px #0004; padding: 10px 14px; display: flex; flex-direction: column; gap: 8px; }
+#aerpanel .aphead { display: flex; justify-content: space-between; align-items: center; } #aerpanel .aphead .btn { min-width: 44px; min-height: 44px; }
+#aerpanel input[type=range] { width: 100%; height: 44px; accent-color: #f97316; }
+#aerpanel .aprow { display: flex; gap: 14px; flex-wrap: wrap; } .apchk { display: flex; align-items: center; min-height: 44px; gap: 4px; } .apchk input { width: 22px; height: 22px; }
+.objlist { max-height: 60vh; overflow: auto; } .objlist h4 { margin: 12px 0 4px; }
+.objrow { display: flex; gap: 6px; align-items: center; border-bottom: 1px solid #eee; padding: 2px 0; } .objrow.off .oname { opacity: .45; text-decoration: line-through; }
+.objrow .oname { flex: 1; text-align: left; background: none; border: 0; min-height: 44px; font: inherit; cursor: pointer; } .objrow .btn { min-width: 44px; min-height: 44px; }
