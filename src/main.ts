@@ -125,9 +125,9 @@ function aerialPanel() {
 /** Customer view: real sky, shadows, textures, pool water, day → night. */
 async function togglePresent(force?: boolean) {
   const want = force ?? !presenter?.on; document.getElementById('presbar')?.remove();
-  if (!want) { presenter?.disable(); setViewSkin(null); tierPick = -1; v3.needsBuild = true; plan.redraw(); renderDock(); return; }
+  if (!want) { presenter?.disable(); v3.presenting = false; setViewSkin(null); tierPick = -1; v3.needsBuild = true; plan.redraw(); renderDock(); return; }
   if (!presenter) { const { Presenter } = await import('./present'); presenter = new Presenter(v3); }
-  await presenter.enable(); renderDock();
+  v3.presenting = true; v3.needsBuild = true; await presenter.enable(); renderDock();
   const sl = h('input', { type: 'range', min: '0', max: '100', value: String(Math.round(presenter.time * 100)), 'aria-label': 'Time of day' }) as HTMLInputElement;
   sl.addEventListener('input', () => presenter!.setTime(+sl.value / 100));
   $('#stage').append(h('div', { id: 'presbar' }, h('span', {}, '☀️'), sl, h('span', {}, '🌙'), tierChips(store.p), h('button', { class: 'btn', 'aria-label': 'Close presentation', onclick: () => togglePresent(false) }, '✕')));
@@ -1164,7 +1164,7 @@ let tierPick = -1;
 /** Good / Better / Best chips: tap one to see the design in its materials (3D and plan), with its price. */
 function tierChips(p: any) {
   const opts = options(p); const t = takeoff(); const wrap = h('div', { class: 'tiers' });
-  const draw = () => { wrap.innerHTML = ''; opts.forEach((o, i) => wrap.append(h('button', { class: 'chip' + (i === tierPick ? ' on' : ''), onclick: () => { tierPick = i; setViewSkin(o.skin || DEFAULT_OPTIONS.find(d => d.name === o.name)?.skin || null); v3.needsBuild = true; plan.redraw(); draw(); toast(`${o.name}: ${o.desc}`, 2500); } }, `${o.name}${t.total ? ' ' + money(optionPrice(o, t.total)) : ''}`))); };
+  const draw = () => { wrap.innerHTML = ''; opts.forEach((o, i) => wrap.append(h('button', { class: 'chip' + (i === tierPick ? ' on' : ''), onclick: () => { tierPick = i; setViewSkin(o.skin || DEFAULT_OPTIONS.find(d => d.name === o.name)?.skin || null, Math.min(i, 2)); v3.needsBuild = true; plan.redraw(); draw(); toast(`${o.name}: ${o.desc}`, 2500); } }, `${o.name}${t.total ? ' ' + money(optionPrice(o, t.total)) : ''}`))); };
   draw(); return wrap;
 }
 function approveModal(p: any, B: any) {

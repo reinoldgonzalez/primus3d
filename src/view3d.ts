@@ -1,10 +1,11 @@
 import * as THREE from 'three';
+import { openingParts } from './openings3d';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
 import { store, visibleProject, Project, Wall, wallLen, wallDir, wallOpenings, FLOORS, dist, projectOnSeg, polyArea, polyCentroid, V3, uid } from './model';
 import { fmtLen, fmtArea } from './units';
 import { loadScanObject } from './importers';
-import { CAT_BY_KEY } from './catalog';
+import { CAT_BY_KEY, MATS } from './catalog';
 import { roomOutline } from './model';
 let catalog3d: typeof import('./catalog3d') | null = null; let catalogLoading = false;
 import { type Underlay, assetImage } from './plan';
@@ -17,7 +18,7 @@ export class View3D {
   renderer: THREE.WebGLRenderer; scene = new THREE.Scene(); camera: THREE.PerspectiveCamera;
   controls: OrbitControls; labels: CSS2DRenderer;
   model = new THREE.Group(); scanHolder = new THREE.Group(); scanObj: THREE.Object3D | null = null; scanKey = ''; marks = new THREE.Group();
-  mode: Mode3D = 'orbit'; lowWalls = false; tool: Tool3D = 'select'; active = false; showCeilings = false; showDims = true; cutScan = false;
+  mode: Mode3D = 'orbit'; lowWalls = false; tool: Tool3D = 'select'; active = false; showCeilings = false; showDims = true; cutScan = false; showHeaders = true; presenting = false;
   private ray = new THREE.Raycaster(); needsBuild = true; private pendA: THREE.Vector3 | null = null;
   // walk state
   private yaw = 0; private pitch = 0; private keys = new Set<string>(); private joy = { x: 0, y: 0 }; private lastT = 0;
@@ -72,7 +73,7 @@ export class View3D {
     disposeGroup(this.model); this.model.clear();
     const wallMat = new THREE.MeshStandardMaterial({ color: '#f4f1ea', roughness: 0.85 });
     const wallMats = new Map<string, THREE.Material>(); const wm = (c: string) => { if (!wallMats.has(c)) { const m = wallMat.clone(); (m as any).color.set(c); wallMats.set(c, m); } return wallMats.get(c)!; };
-    for (const w of P.walls) { const ww = this.lowWalls && this.mode === 'orbit' ? { ...w, height: Math.min(w.height, 1.0) } : w; this.model.add(buildWall(P, ww as Wall, wm(w.color || '#f4f1ea'))); }
+    for (const w of P.walls) { const ww = this.lowWalls && this.mode === 'orbit' ? { ...w, height: Math.min(w.height, 1.0) } : w; this.model.add(buildWall(P, ww as Wall, wm(w.color || '#f4f1ea'), this.showHeaders && this.mode === 'orbit' && !this.presenting)); }
     for (const r of P.rooms) {
       if (r.pts.length < 3) continue; const outl = roomOutline(r); const shape = new THREE.Shape(outl.map(p => new THREE.Vector2(p.x, -p.y)));
       const g = new THREE.ShapeGeometry(shape); g.rotateX(-Math.PI / 2);
@@ -85,7 +86,7 @@ export class View3D {
     if (P.objects.length && !catalog3d && !catalogLoading) { catalogLoading = true; import('./catalog3d').then(m => { catalog3d = m; this.needsBuild = true; }); }
     for (const o of P.objects) {
       const it = CAT_BY_KEY[o.kind]; let g: THREE.Object3D;
-      if (catalog3d) g = catalog3d.buildItem(it?.shape || 'box', o.w, o.d, o.h, o.color, o.finish || it?.finish);
+      if (catalog3d) { const ms = MATS[it?.mset || '']?.[o._mi ?? o.mat ?? 0]; g = catalog3d.buildItem(it?.shape || 'box', o.w, o.d, o.h, o.color, o.finish || it?.finish, { top: ms?.top, water: ms?.water, shape: o.shape ?? it?.init?.shape, spa: o.spa ?? it?.init?.spa, sink: o.sink ?? it?.init?.sink }); }
       else g = new THREE.Mesh(new THREE.BoxGeometry(o.w, o.h, o.d), new THREE.MeshStandardMaterial({ color: o.color })), g.position.y = o.h / 2;
       const holder = new THREE.Group(); holder.add(g); holder.position.set(o.x, o.elev, o.y); holder.rotation.y = -o.rot;
       holder.traverse((m: any) => { if (m.isMesh) m.userData = { kind: 'object', id: o.id }; }); this.model.add(holder);
@@ -277,7 +278,7 @@ export function disposeGroup(g: THREE.Object3D) {
 }
 
 /** Wall mesh with holes for openings, built from boxes (no CSG needed). */
-function buildWall(P: Project, w: Wall, mat: THREE.Material): THREE.Group {
+function buildWall(P: Project, w: Wall, mat: THREE.Material, showHeaders = true): THREE.Group {
   const g = new THREE.Group(); const L = wallLen(w); if (L < 1e-4) return g; const d = wallDir(w); const ang = Math.atan2(d.y, d.x);
   const ext = (pt: any) => P.walls.some(o => o !== w && (dist(o.a, pt) < 1e-3 || dist(o.b, pt) < 1e-3)) ? w.thickness / 2 : 0;
   const ea = ext(w.a), eb = ext(w.b);
@@ -290,18 +291,8 @@ function buildWall(P: Project, w: Wall, mat: THREE.Material): THREE.Group {
     const a = Math.max(0, o.t - o.width / 2), b = Math.min(L, o.t + o.width / 2); const top = Math.min(w.height, o.sill + o.height);
     box(s, a, 0, w.height); box(a, b, top, w.height); if (o.sill > 0) box(a, b, 0, o.sill); s = Math.max(s, b);
     const c = o.t; const cx = w.a.x + d.x * c, cz = w.a.y + d.y * c;
-    if (o.kind === 'window' || o.kind === 'slider') {
-      const glass = new THREE.Mesh(new THREE.BoxGeometry(o.width, top - o.sill, 0.01), new THREE.MeshStandardMaterial({ color: '#9ec9e6', transparent: true, opacity: 0.35, roughness: 0.1 }));
-      glass.position.set(cx, (o.sill + top) / 2, cz); glass.rotation.y = -ang; glass.userData = { kind: 'opening', id: o.id }; g.add(glass);
-      const frame = new THREE.LineSegments(new THREE.EdgesGeometry(glass.geometry), new THREE.LineBasicMaterial({ color: '#ffffff' })); frame.position.copy(glass.position); frame.rotation.copy(glass.rotation); g.add(frame);
-      if (o.kind === 'slider') { const mull = new THREE.Mesh(new THREE.BoxGeometry(0.05, top - o.sill, 0.06), new THREE.MeshStandardMaterial({ color: '#ffffff' })); mull.position.copy(glass.position); mull.rotation.y = -ang; g.add(mull); }
-    } else if (o.kind === 'door') {
-      const leafW = o.width - 0.02; const leaf = new THREE.Mesh(new THREE.BoxGeometry(leafW, top - 0.01, 0.04), new THREE.MeshStandardMaterial({ color: '#a47148', roughness: 0.6 }));
-      // open ~30 degrees around hinge
-      const hingeT = o.hingeRight ? c + o.width / 2 : c - o.width / 2; const hx = w.a.x + d.x * hingeT, hz = w.a.y + d.y * hingeT;
-      const pivot = new THREE.Group(); pivot.position.set(hx, 0, hz); pivot.rotation.y = -ang + (o.hingeRight ? Math.PI : 0); leaf.position.set(leafW / 2, (top - 0.01) / 2, 0);
-      const open = new THREE.Group(); open.rotation.y = (o.flip ? 1 : -1) * (o.hingeRight ? -1 : 1) * 0.5; open.add(leaf); pivot.add(open); leaf.userData = { kind: 'opening', id: o.id }; g.add(pivot);
-    }
+    const part = new THREE.Group(); part.position.set(cx, 0, cz); part.rotation.y = -ang; for (const q of openingParts(o, w.thickness, w.height, showHeaders)) part.add(q);
+    part.traverse((m: any) => { if (m.isMesh) m.userData = { kind: 'opening', id: o.id }; }); g.add(part);
   }
   box(s, L + eb, 0, w.height);
   return g;

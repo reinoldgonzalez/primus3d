@@ -1,13 +1,13 @@
 import { FT, IN, UnitSystem, setUnits } from './units';
-import { CAT_BY_KEY } from './catalog';
+import { CAT_BY_KEY, MATS } from './catalog';
 
 export interface Pt { x: number; y: number }
 export interface V3 { x: number; y: number; z: number }
 export interface Wall { id: string; a: Pt; b: Pt; thickness: number; height: number; color: string; hidden?: boolean }
 export type OpeningKind = 'door' | 'window' | 'opening' | 'slider';
-export interface Opening { id: string; kind: OpeningKind; style?: string; wallId: string; t: number; width: number; height: number; sill: number; flip: boolean; hingeRight: boolean; hidden?: boolean }
+export interface Opening { id: string; kind: OpeningKind; style?: string; wallId: string; t: number; width: number; height: number; sill: number; flip: boolean; hingeRight: boolean; hidden?: boolean; /** header over the opening (HEADERS key) */ header?: string }
 export interface Room { id: string; name: string; pts: Pt[]; floor: string; ceilingHeight: number; showCeiling: boolean; outdoor?: boolean; smooth?: boolean; curb?: boolean; thickness?: number; hidden?: boolean }
-export interface Obj { id: string; kind: string; name: string; x: number; y: number; w: number; d: number; h: number; elev: number; rot: number; color: string; finish?: string; hidden?: boolean }
+export interface Obj { id: string; kind: string; name: string; x: number; y: number; w: number; d: number; h: number; elev: number; rot: number; color: string; finish?: string; hidden?: boolean; /** chosen material (index into the item's Good/Better/Best set) */ mat?: number; /** shown material index in a tier preview */ _mi?: number; [k: string]: any }
 export interface Measure { id: string; a: V3; b: V3 }
 export interface Background { assetId: string; x: number; y: number; mpp: number; rot: number; opacity: number; wpx: number; hpx: number; locked: boolean; visible: boolean; name: string; in3d?: boolean; inPdf?: boolean; year?: number; source?: string }
 export interface ScanRef { assetId: string; name: string; format: string; scale: number; x: number; y: number; z: number; rotY: number; visible: boolean; opacity: number; cutHeight: number; showInPlan: boolean; calibrated: boolean; upZ: boolean; source: string }
@@ -190,9 +190,13 @@ export function roomOutline(r: Room): Pt[] {
 /** The project without the items hidden in the Objects list (drawing, 3D, tapping). Same object when nothing is hidden. */
 let viewSkin: Record<string, string> | null = null;
 /** Show the design in another option's materials (Good / Better / Best) without changing it. */
-export function setViewSkin(s: Record<string, string> | null) { viewSkin = s && Object.keys(s).length ? s : null; }
+let viewTier = 0;
+export function setViewSkin(s: Record<string, string> | null, tier = 0) { viewTier = s || tier ? tier : 0; viewSkin = (s && Object.keys(s).length) || viewTier ? { ...(s || {}) } : null; }
+export const getViewTier = () => viewTier;
+/** The object as shown in a Good / Better / Best preview: its chosen material, upgraded to at least the tier. */
+export function tierObj(o: Obj, tier: number): Obj { const set = MATS[CAT_BY_KEY[o.kind]?.mset || '']; if (!set || !tier) return o; const base = o.mat ?? 0; const k = Math.min(set.length - 1, Math.max(base, tier)); if (k === base) return o; const m = set[k]; return { ...o, color: m.color, finish: m.finish || o.finish, _mi: k }; }
 export function visibleProject(P: Project): Project {
-  if (viewSkin) { const sk = viewSkin; viewSkin = null; const Q = visibleProject(P); viewSkin = sk; return { ...Q, rooms: Q.rooms.map(r => sk[r.floor] ? { ...r, floor: sk[r.floor] } : r) }; }
+  if (viewSkin) { const sk = viewSkin; viewSkin = null; const Q = visibleProject(P); viewSkin = sk; const t = viewTier; return { ...Q, rooms: Q.rooms.map(r => sk[r.floor] ? { ...r, floor: sk[r.floor] } : r), objects: t ? Q.objects.map(o => tierObj(o, t)) : Q.objects }; }
   if (!P.walls.some(w => w.hidden) && !P.openings.some(o => o.hidden) && !P.rooms.some(r => r.hidden) && !P.objects.some(o => o.hidden)) return P;
   const walls = P.walls.filter(w => !w.hidden); const ids = new Set(walls.map(w => w.id));
   return { ...P, walls, openings: P.openings.filter(o => !o.hidden && ids.has(o.wallId)), rooms: P.rooms.filter(r => !r.hidden), objects: P.objects.filter(o => !o.hidden) };
