@@ -88,7 +88,8 @@ export class View3D {
       const it = CAT_BY_KEY[o.kind]; let g: THREE.Object3D;
       if (catalog3d) { const ms = MATS[it?.mset || '']?.[o._mi ?? o.mat ?? 0]; g = catalog3d.buildItem(it?.shape || 'box', o.w, o.d, o.h, o.color, o.finish || it?.finish, { top: ms?.top, water: ms?.water, shape: o.shape ?? it?.init?.shape, spa: o.spa ?? it?.init?.spa, sink: o.sink ?? it?.init?.sink }); }
       else g = new THREE.Mesh(new THREE.BoxGeometry(o.w, o.h, o.d), new THREE.MeshStandardMaterial({ color: o.color })), g.position.y = o.h / 2;
-      const holder = new THREE.Group(); holder.add(g); holder.position.set(o.x, o.elev, o.y); holder.rotation.y = -o.rot;
+      let lift = 0; if (it?.shape === 'pool') for (const n of P.objects) { const ni = CAT_BY_KEY[n.kind]; if (n === o || !ni || n.h > 0.35 || !/Patios|Decks|Ground/.test(ni.cat)) continue; const c = Math.cos(n.rot), sn = Math.sin(n.rot); const lx = (o.x - n.x) * c + (o.y - n.y) * sn, ly = -(o.x - n.x) * sn + (o.y - n.y) * c; if (Math.abs(lx) < n.w / 2 && Math.abs(ly) < n.d / 2) lift = Math.max(lift, n.elev + n.h); }
+      const holder = new THREE.Group(); holder.add(g); holder.position.set(o.x, o.elev + lift, o.y); holder.rotation.y = -o.rot;
       holder.traverse((m: any) => { if (m.isMesh) m.userData = { kind: 'object', id: o.id }; }); this.model.add(holder);
     }
     if (this.showDims) for (const w of P.walls) { const L = wallLen(w); if (L < 0.3) continue; this.model.add(lbl(fmtLen(L, { short: true }), (w.a.x + w.b.x) / 2, w.height + 0.15, (w.a.y + w.b.y) / 2, 'dim')); }

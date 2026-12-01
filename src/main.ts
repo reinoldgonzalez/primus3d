@@ -521,28 +521,82 @@ async function defaultsMenu() {
 // ---------- catalog ----------
 const RECENT_KEY = 'p3d-recent', FAV_KEY = 'p3d-fav';
 const getList = (k: string): string[] => { try { return JSON.parse(localStorage.getItem(k) || '[]'); } catch { return []; } };
-function openCatalog(cat = '') {
-  let q = ''; let curCat = cat || (getList(RECENT_KEY).length ? 'Recent' : 'Kitchen');
-  const tabs = h('div', { class: 'tabs' }); const grid = h('div', { class: 'grid' });
-  const search = h('input', { class: 'inp', placeholder: '🔍 Search (e.g. palm, vanity, pavers)', autocomplete: 'off' }) as HTMLInputElement;
+type CatEntry = { key: string; cat: string; name: string; icon: string; op: boolean; words: string; size: string };
+let catEntries: CatEntry[] | null = null;
+function catAll(): CatEntry[] {
+  if (catEntries) return catEntries;
+  const ops = OPENINGS.map(o => ({ key: o.key, cat: o.cat, name: o.name, icon: o.icon, op: true, words: '', size: `${fmtLen(o.width, { short: true })} × ${fmtLen(o.height, { short: true })}` }));
+  const objs = CATALOG.map(c => ({ key: c.key, cat: c.cat, name: c.name, icon: c.icon, op: false, words: '', size: `${fmtLen(c.w, { short: true })} × ${fmtLen(c.d, { short: true })}` }));
+  catEntries = [...ops, ...objs].map(x => ({ ...x, words: (x.name + ' ' + x.cat + ' ' + groupOf(x.cat) + ' ' + ((CAT_BY_KEY[x.key] as any)?.tags || (OPENINGS.find(o => o.key === x.key) as any)?.tags || '') + ' ' + x.key.replace(/-/g, ' ')).toLowerCase() }));
+  return catEntries;
+}
+let thumbsMod: typeof import('./thumbs') | null = null;
+/** The catalog: search, Indoor / Outdoor, category chips, cards with 3D thumbnails. Tap / click places; on a computer you can also drag a card onto the plan. */
+function catalogBody(cat: string, docked: boolean) {
+  const rec0 = getList(RECENT_KEY);
+  let q = ''; let group: string = cat ? groupOf(cat) : rec0.length ? 'Recent' : 'Indoor'; let curCat = cat;
+  const seg = h('div', { class: 'catseg', role: 'tablist' }); const chips = h('div', { class: 'tabs catchips' }); const grid = h('div', { class: 'grid catgrid' });
+  const search = h('input', { class: 'inp catq', type: 'search', placeholder: '🔍 Search 300+ items — door, header, cabinet, pool, palm, fence…', autocomplete: 'off', 'aria-label': 'Search the catalog' }) as HTMLInputElement;
+  const count = h('small', { class: 'muted catcount' });
   const draw = () => {
-    tabs.innerHTML = ''; for (const c of ['Recent', '★ Favorites', ...CATEGORIES]) tabs.append(h('button', { class: 'tab' + (c === curCat && !q ? ' on' : ''), onclick: () => { curCat = c; q = ''; search.value = ''; draw(); } }, c));
-    grid.innerHTML = ''; const fav = getList(FAV_KEY), rec = getList(RECENT_KEY);
-    const ops = OPENINGS.map(o => ({ key: o.key, cat: o.cat, name: o.name, icon: o.icon, op: true }));
-    const all = [...ops, ...CATALOG.map(c => ({ key: c.key, cat: c.cat, name: c.name, icon: c.icon, op: false }))];
-    let list = q ? all.filter(x => (x.name + ' ' + x.cat).toLowerCase().includes(q.toLowerCase())) : curCat === 'Recent' ? rec.map(k => all.find(x => x.key === k)!).filter(Boolean) : curCat === '★ Favorites' ? fav.map(k => all.find(x => x.key === k)!).filter(Boolean) : all.filter(x => x.cat === curCat);
-    if (!list.length) grid.append(h('p', { class: 'muted' }, curCat === '★ Favorites' ? 'Tap ☆ on any item to keep it here.' : 'Nothing yet.'));
+    const all = catAll(); const fav = getList(FAV_KEY), rec = getList(RECENT_KEY);
+    seg.innerHTML = ''; for (const [g, l] of [['Indoor', '🏠 Indoor'], ['Outdoor', '🌴 Outdoor'], ['Recent', '🕘 Recent'], ['Favorites', '★ Saved']]) seg.append(h('button', { class: 'segb' + (group === g && !q ? ' on' : ''), role: 'tab', onclick: () => { group = g; curCat = ''; q = ''; search.value = ''; draw(); } }, l));
+    chips.innerHTML = ''; const cats = (CAT_GROUPS as any)[group] as string[] | undefined;
+    if (cats && !q) { chips.append(h('button', { class: 'tab' + (!curCat ? ' on' : ''), onclick: () => { curCat = ''; draw(); } }, 'All')); for (const c of cats) { const n = all.filter(x => x.cat === c).length; if (n) chips.append(h('button', { class: 'tab' + (c === curCat ? ' on' : ''), onclick: () => { curCat = c; draw(); } }, c, h('span', { class: 'n' }, String(n)))); } }
+    chips.style.display = cats && !q ? '' : 'none';
+    let list: CatEntry[];
+    if (q) { const ws = q.toLowerCase().split(/\s+/).filter(Boolean); list = all.filter(x => ws.every(w => x.words.includes(w))); }
+    else if (group === 'Recent') list = rec.map(k => all.find(x => x.key === k)!).filter(Boolean);
+    else if (group === 'Favorites') list = fav.map(k => all.find(x => x.key === k)!).filter(Boolean);
+    else list = all.filter(x => curCat ? x.cat === curCat : cats?.includes(x.cat)).sort((a, b) => (cats?.indexOf(a.cat) ?? 0) - (cats?.indexOf(b.cat) ?? 0));
+    count.textContent = q ? `${list.length} found` : curCat ? `${list.length} in ${curCat}` : `${list.length} items`;
+    grid.innerHTML = '';
+    if (!list.length) grid.append(h('p', { class: 'muted' }, group === 'Favorites' && !q ? 'Tap ☆ on any item to keep it here.' : group === 'Recent' && !q ? 'Items you add show up here.' : 'Nothing matches — try another word.'));
+    let lastCat = '';
     for (const x of list) {
-      const isFav = fav.includes(x.key); const ci = CAT_BY_KEY[x.key];
-      grid.append(h('div', { class: 'card' }, h('button', { class: 'cardb', onclick: () => { pickItem(x.key, x.op); } }, h('span', { class: 'ci' }, x.icon), h('span', { class: 'cn' }, x.name), ci ? h('span', { class: 'cd' }, `${fmtLen(ci.w, { short: true })} × ${fmtLen(ci.d, { short: true })}`) : null),
-        h('button', { class: 'fav', 'aria-label': 'Favorite', onclick: () => { const f = getList(FAV_KEY); localStorage.setItem(FAV_KEY, JSON.stringify(isFav ? f.filter(k => k !== x.key) : [x.key, ...f])); draw(); } }, isFav ? '★' : '☆')));
+      if (!curCat && !q && cats && x.cat !== lastCat) { lastCat = x.cat; grid.append(h('div', { class: 'cathd' }, x.cat)); }
+      const isFav = fav.includes(x.key);
+      const img = h('img', { class: 'th', alt: '', draggable: 'false' }) as HTMLImageElement;
+      const card = h('div', { class: 'card' }, h('button', { class: 'cardb', title: x.name, 'data-key': x.key, onclick: () => { pickItem(x.key, x.op); } }, h('span', { class: 'thw' }, h('span', { class: 'ci' }, x.icon), img), h('span', { class: 'cn' }, x.name), h('span', { class: 'cd' }, x.size)),
+        h('button', { class: 'fav', 'aria-label': (isFav ? 'Unsave ' : 'Save ') + x.name, onclick: () => { const f = getList(FAV_KEY); localStorage.setItem(FAV_KEY, JSON.stringify(isFav ? f.filter(k => k !== x.key) : [x.key, ...f])); draw(); } }, isFav ? '★' : '☆'));
+      if (document.body.classList.contains('desk')) { card.draggable = true; card.addEventListener('dragstart', e => { e.dataTransfer!.setData('application/x-primus', x.key); e.dataTransfer!.setData('text/plain', x.name); e.dataTransfer!.effectAllowed = 'copy'; }); }
+      grid.append(card);
+      if (thumbsMod) thumbsMod.observeThumb(img, x.key); else (img as any)._k = x.key;
     }
+    if (!thumbsMod) import('./thumbs').then(m => { thumbsMod = m; grid.querySelectorAll('img.th').forEach((im: any) => im._k && m.observeThumb(im, im._k)); });
+    if (!docked) grid.scrollTop = 0;
   };
-  search.addEventListener('input', () => { q = search.value; draw(); }); draw();
-  modal('Add to design', h('div', { class: 'catalog' }, search, tabs, grid), [], { wide: true });
+  search.addEventListener('input', () => { q = search.value.trim(); draw(); });
+  draw();
+  return h('div', { class: 'catalog' + (docked ? ' docked' : '') }, search, seg, chips, count, grid);
+}
+let catDock: HTMLElement | null = null;
+function closeCatDock() { catDock?.remove(); catDock = null; renderDock(); }
+function openCatalog(cat = '') {
+  if (document.body.classList.contains('desk')) {
+    catDock?.remove();
+    catDock = h('aside', { id: 'catdock', 'aria-label': 'Catalog' }, h('div', { class: 'cdhead' }, h('b', {}, 'Add to design'), h('small', { class: 'muted' }, 'Click to add · drag onto the plan'), h('button', { class: 'x', 'aria-label': 'Close catalog', onclick: closeCatDock }, '✕')), catalogBody(cat, true));
+    catDock.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); closeCatDock(); } });
+    $('#stage').append(catDock); setTimeout(() => (catDock?.querySelector('.catq') as HTMLInputElement | null)?.focus(), 30); return;
+  }
+  modal('Add to design', catalogBody(cat, false), [], { wide: true });
+}
+/** Desktop: drop a catalog card on the plan (or the 3D view) to place it right there. */
+{ const st = $('#stage');
+  st.addEventListener('dragover', e => { if ([...(e.dataTransfer?.types || [])].includes('application/x-primus')) { e.preventDefault(); e.dataTransfer!.dropEffect = 'copy'; } });
+  st.addEventListener('drop', e => { const key = e.dataTransfer?.getData('application/x-primus'); if (!key) return; e.preventDefault(); e.stopPropagation(); dropItem(key, e.clientX, e.clientY); });
+}
+function dropItem(key: string, cx: number, cy: number) {
+  const op = OPENINGS.find(o => o.key === key); const pc = plan.canvas.getBoundingClientRect(); const onPlan = view !== '3d' && cx >= pc.left && cx <= pc.right && cy >= pc.top && cy <= pc.bottom && pc.width > 0;
+  const r = getList(RECENT_KEY).filter(k => k !== key); r.unshift(key); localStorage.setItem(RECENT_KEY, JSON.stringify(r.slice(0, 16)));
+  if (!onPlan) { pickItem(key, !!op); return; }
+  const p = plan.toWorld(cx - pc.left, cy - pc.top);
+  if (op) { plan.openingPreset = key; plan.placeOpening(op.kind, p); }
+  else { const g = IN; plan.placeObject(key, { x: Math.round(p.x / g) * g, y: Math.round(p.y / g) * g }); }
+  renderDock();
 }
 function pickItem(key: string, isOpening: boolean) {
-  closeModal(); const r = getList(RECENT_KEY).filter(k => k !== key); r.unshift(key); localStorage.setItem(RECENT_KEY, JSON.stringify(r.slice(0, 16)));
+  if (!catDock) closeModal(); const r = getList(RECENT_KEY).filter(k => k !== key); r.unshift(key); localStorage.setItem(RECENT_KEY, JSON.stringify(r.slice(0, 16)));
   if (isOpening) { const o = OPENINGS.find(x => x.key === key)!; setView('plan'); plan.openingPreset = key; plan.setTool(o.kind); renderDock(); updateHint(); toast('Tap on a wall to place: ' + o.name); return; }
   // place at the center of the current plan view (or 3D target)
   let p: Pt = view === '3d' ? { x: v3.controls.target.x, y: v3.controls.target.z } : { x: plan.v.cx, y: plan.v.cy };
@@ -1263,7 +1317,9 @@ async function installApp() { if (!installEvt) { modal('Install Primus 3D', h('d
 installBtn.addEventListener('click', installApp);
 (window as any).__installApp = installApp;
 
-(window as any).__p3d = { review: () => review, warmOcr, upload: uploadFiles, poolPreset, setbackIssues, store, plan, v3, photo, addRect, setView, takeoff, setbacks, shareUrl, permit: async () => shareOrDownload(await exportPermitPDF(), fileBase() + '-permit.pdf') };
+(window as any).__p3d = { catalog: { CATALOG, OPENINGS, MATS, HEADERS, groupOf }, openCatalog, addAllHeaders, setViewSkin, tierChips,
+  catCheck: async () => { const m = await import('./thumbs'); const bad: string[] = []; let meshes = 0; for (const k of [...OPENINGS.map(o => o.key), ...CATALOG.map(c => c.key)]) { try { const g = m.modelFor(k); if (!g) { bad.push(k + ':none'); continue; } let n = 0; g.traverse((x: any) => { if (x.isMesh) n++; }); meshes += n; const T = await import('three'); const b = new T.Box3().setFromObject(g); const sz = b.getSize(new T.Vector3()); if (!n || b.isEmpty() || !(sz.x > 0 && sz.y >= 0 && sz.z > 0) || ![sz.x, sz.y, sz.z].every(Number.isFinite)) bad.push(k + ':empty'); } catch (e: any) { bad.push(k + ':' + e.message); } } return { n: OPENINGS.length + CATALOG.length, meshes, bad }; },
+  review: () => review, warmOcr, upload: uploadFiles, poolPreset, setbackIssues, store, plan, v3, photo, addRect, setView, takeoff, setbacks, shareUrl, permit: async () => shareOrDownload(await exportPermitPDF(), fileBase() + '-permit.pdf') };
 boot();
 window.addEventListener('beforeunload', () => { if (store.dirty && !store.readOnly) saveNow(); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && store.dirty && !store.readOnly) saveNow(); });
