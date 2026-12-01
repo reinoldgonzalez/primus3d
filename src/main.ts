@@ -12,7 +12,7 @@ import { geocodeExact, leeStreetLines, frontFromStreets, setbackIssues, lotFrame
 import { shareUrl, decodeProject, getBiz, setBiz } from './share';
 import { exportPNG, exportPDF, shareOrDownload, renderPlanCanvas, exportPermitPDF, download } from './export';
 import { exportDXF } from './dxf';
-import { CATALOG, CATEGORIES, OPENINGS, CAT_BY_KEY, PAINTS, FINISHES } from './catalog';
+import { CATALOG, CATEGORIES, OPENINGS, CAT_BY_KEY, PAINTS, FINISHES, MATS, HEADERS, HEADER_BY_KEY, autoHeader, CAT_GROUPS, groupOf } from './catalog';
 import { takeoff, money, cfg, options, optionPrice, priceLists, savePriceList } from './takeoff';
 import { TEMPLATES } from './templates';
 import { $, h, toast, modal, prompt, closeModal, fileBtn, deskWords } from './ui';
@@ -299,6 +299,25 @@ function swatches(cur: string, set: (c: string) => void) {
 const row = (...k: (Node | null)[]) => h('div', { class: 'row' }, ...k);
 const sec = (t: string) => h('div', { class: 'sec' }, t);
 
+const isBlock = (w: Wall) => w.thickness >= 0.17;
+/** Header over a door / window: none, auto by span (wood or LVL in frame walls, precast lintel in 8" block walls), or a size you pick. */
+function headerRow(o: any, w: Wall, M: (fn: () => void) => void) {
+  const auto = autoHeader(o.width, isBlock(w));
+  const sel = h('select', { class: 'inp', 'aria-label': 'Header', onchange: (e: any) => M(() => { const v = e.target.value; o.header = v === 'auto' ? auto : v || undefined; }) },
+    h('option', { value: '', selected: !o.header }, 'No header'), h('option', { value: 'auto' }, `Auto → ${HEADER_BY_KEY[auto].name}`),
+    ...HEADERS.map(x => h('option', { value: x.key, selected: o.header === x.key }, `${x.name}${x.mat === 'lintel' || x.mat === 'steel' ? '' : ''} · up to ${x.max} ft`)));
+  const warn = o.header && HEADER_BY_KEY[o.header] && o.width / FT > HEADER_BY_KEY[o.header].max ? h('small', { class: 'warn' }, `⚠ ${fmtLen(o.width, { short: true })} is over this header's ${HEADER_BY_KEY[o.header].max} ft span — go bigger.`) : null;
+  return h('div', {}, sec('Header'), row(h('label', { class: 'field' }, h('span', {}, 'Header over opening'), sel),
+    h('div', { class: 'field' }, h('span', {}, 'Every opening'), h('button', { class: 'btn', onclick: () => addAllHeaders() }, 'Add headers to all (auto)'))), warn,
+    h('small', { class: 'muted' }, 'Sizes are typical starting points — confirm with your engineer / FL code tables.'));
+}
+function addAllHeaders() { let n = 0; store.mutate(() => { for (const o of store.p.openings) { const w = store.wall(o.wallId); if (!w || o.header) continue; o.header = autoHeader(o.width, isBlock(w)); n++; } }); toast(n ? `Added ${n} header${n > 1 ? 's' : ''} (auto by span).` : 'Every opening already has a header.'); }
+/** Good / Better / Best material chips for catalog items that have a material set. */
+function matChips(o: Obj, M: (fn: () => void) => void) {
+  const set = MATS[CAT_BY_KEY[o.kind]?.mset || '']; if (!set) return null; const cur = o.mat ?? -1; const tiers = ['Good', 'Better', 'Best'];
+  return h('div', {}, sec('Material (Good / Better / Best)'), h('div', { class: 'mats' }, ...set.map((m, k) => h('button', { class: 'mat' + (cur === k ? ' on' : ''), title: m.name, onclick: () => M(() => { o.mat = k; o.color = m.color; if (m.finish) o.finish = m.finish; }) }, h('i', { style: `background:${m.color}` }), h('b', {}, tiers[k] || ''), ' ' + m.name))),
+    h('small', { class: 'muted' }, 'In the customer Good / Better / Best view this item upgrades to at least that tier.'));
+}
 function renderProps() {
   const s = store.sel; const it = s && findSel(store.p, s); if (!s || !it) { if (sheetOpen === 'props') closeSheet(); return; }
   const M = (fn: () => void) => store.mutate(fn);
@@ -317,6 +336,7 @@ function renderProps() {
     sheetShell(o.kind === 'window' ? 'Window' : 'Door / opening', h('label', { class: 'field' }, h('span', {}, 'Type'), sel),
       row(lenField('Width', o.width, v => M(() => { o.width = Math.min(v, wallLen(w)); }), 0.1), lenField('Height', o.height, v => M(() => { o.height = v; }), 0.1), o.kind === 'window' ? lenField('Sill height', o.sill, v => M(() => { o.sill = v; })) : null),
       row(lenField('From wall start to edge', o.t - o.width / 2, v => M(() => { o.t = Math.max(o.width / 2, Math.min(wallLen(w) - o.width / 2, v + o.width / 2)); })), lenField('From wall end to edge', wallLen(w) - o.t - o.width / 2, v => M(() => { o.t = Math.max(o.width / 2, Math.min(wallLen(w) - o.width / 2, wallLen(w) - v - o.width / 2)); }))),
+      headerRow(o, w, M),
       row(h('button', { class: 'btn', onclick: () => M(() => { o.t = wallLen(w) / 2; }) }, 'Center on wall'), toggle('Swing other side', o.flip, v => M(() => { o.flip = v; })), toggle('Hinge right', o.hingeRight, v => M(() => { o.hingeRight = v; })), h('button', { class: 'btn danger', onclick: deleteSel }, 'Delete')));
   } else if (s.kind === 'room') {
     const r = it as Room; const ol = roomOutline(r);
@@ -335,7 +355,8 @@ function renderProps() {
       row(txtField('Name', o.name, v => M(() => { o.name = v; }))),
       row(lenField('Width', o.w, v => M(() => { o.w = v; }), 0.01), lenField('Depth', o.d, v => M(() => { o.d = v; }), 0.005), lenField('Height', o.h, v => M(() => { o.h = v; }), 0.005)),
       row(lenField('Off the floor', o.elev, v => M(() => { o.elev = v; })), numField('Rotation', ((o.rot * 180 / Math.PI) % 360 + 360) % 360, v => M(() => { o.rot = v * Math.PI / 180; }), '°'), h('label', { class: 'field' }, h('span', {}, 'Finish'), fin)),
-      /^pool/.test(o.kind) ? poolFields(o, M) : null,
+      CAT_BY_KEY[o.kind]?.shape === 'pool' ? poolFields(o, M) : null,
+      matChips(o, M),
       sec('Color'), swatches(o.color, c => M(() => { o.color = c; })),
       row(h('button', { class: 'btn', onclick: () => cat && M(() => { o.w = cat.w; o.d = cat.d; o.h = cat.h; }) }, 'Reset size'), h('button', { class: 'btn', onclick: () => M(() => { o.elev = 0; }) }, 'Drop to floor'), h('button', { class: 'btn', onclick: duplicate }, 'Duplicate'), h('button', { class: 'btn danger', onclick: deleteSel }, 'Delete')));
   } else if (s.kind === 'measure') {

@@ -3,7 +3,8 @@ import { drawSite } from './site';
 import { placeLabel, labelsReset } from './labels';
 import { store, visibleProject, Pt, Wall, Opening, Obj, Project, uid, dist, wallLen, wallDir, pointOnWall, projectOnSeg, polyArea, polyCentroid, pointInPoly, objCorners, wallOpenings, FLOORS, OBJECT_PRESETS, Selection, OpeningKind } from './model';
 import { fmtLen, fmtArea, getUnits, FT, IN } from './units';
-import { OPENING_BY_KEY } from './catalog';
+import { OPENING_BY_KEY, HEADER_BY_KEY, headerLen } from './catalog';
+import { poolOutline, offsetOutline } from './outline';
 
 export type Tool = 'select' | 'wall' | 'room' | 'door' | 'window' | 'opening' | 'slider' | 'object' | 'measure' | 'calibrate' | 'pan';
 export interface PlanHooks {
@@ -244,7 +245,7 @@ export class PlanView {
           const g = this.snap ? IN : 0; let w2 = Math.max(2 * IN, lx * 2), d2 = Math.max(2 * IN, ly * 2); if (g) { w2 = Math.round(w2 / g) * g; d2 = Math.round(d2 / g) * g; } o.w = w2; o.d = d2;
         } else {
           const g = this.snap ? IN : 0; if (!d.data.o0) d.data.o0 = { x: o.x, y: o.y };
-          let nx = d.data.o0.x + p.x - d.start.x, ny = d.data.o0.y + p.y - d.start.y; if (g) { nx = Math.round(nx / g) * g; ny = Math.round(ny / g) * g; } o.x = nx; o.y = ny;
+          let nx = d.data.o0.x + p.x - d.start.x, ny = d.data.o0.y + p.y - d.start.y; if (g) { nx = Math.round(nx / g) * g; ny = Math.round(ny / g) * g; } o.x = nx; o.y = ny; if (this.snap) this.snapObject(o);
         }
         break;
       }
@@ -329,12 +330,38 @@ export class PlanView {
     const P = store.p; const pr = OBJECT_PRESETS[key] || OBJECT_PRESETS.box;
     const o: Obj = { id: uid(), kind: key, name: pr.name, x: p.x, y: p.y, w: pr.w, d: pr.d, h: pr.h, elev: pr.ceiling ? Math.max(0, P.defaults.ceiling - pr.h) : (pr.elev || 0), rot: 0, color: pr.color, finish: pr.finish || 'satin' };
     if (key === 'column' || key === 'column-rnd') o.h = P.defaults.wallHeight;
-    if (pr.wallAlign) { // back against nearest wall, facing into room
-      let best: Wall | null = null, bd = 1.2; for (const w of P.walls) { const q = projectOnSeg(p, w.a, w.b); if (q.d < bd) { bd = q.d; best = w; } }
-      if (best) { const q = projectOnSeg(p, best.a, best.b); const dir = wallDir(best); let nx = -dir.y, ny = dir.x; if ((p.x - q.q.x) * nx + (p.y - q.q.y) * ny < 0) { nx = -nx; ny = -ny; }
-        o.rot = Math.atan2(nx, -ny) + Math.PI; const off = best.thickness / 2 + o.d / 2; o.x = q.q.x + nx * off; o.y = q.q.y + ny * off; }
-    }
+    if (pr.init) Object.assign(o, JSON.parse(JSON.stringify(pr.init)));
+    if (pr.mset) o.mat = 0;
+    this.snapObject(o, true);
     store.mutate(pp => pp.objects.push(o)); store.select({ kind: 'object', id: o.id }); return o;
+  }
+  /** Snap a placed / dragged object: cabinets etc. back against a wall, fences / pools along a lot line, otherwise flush with a neighbour (within 3"). */
+  snapObject(o: Obj, placing = false): string {
+    const P = store.p; const pr = OBJECT_PRESETS[o.kind]; if (!pr) return '';
+    if (pr.wallAlign) {
+      let best: Wall | null = null, bd = placing ? 1.2 : 0.3; const p = { x: o.x, y: o.y };
+      for (const w of P.walls) { const q = projectOnSeg(p, w.a, w.b); const dd = q.d - w.thickness / 2 - o.d / 2; if (Math.abs(dd) < bd || (placing && q.d < bd)) { bd = placing ? q.d : Math.abs(dd); best = w; } }
+      if (best) { const q = projectOnSeg(p, best.a, best.b); const dir = wallDir(best); let nx = -dir.y, ny = dir.x; if ((p.x - q.q.x) * nx + (p.y - q.q.y) * ny < 0) { nx = -nx; ny = -ny; }
+        o.rot = Math.atan2(nx, -ny) + Math.PI; const off = best.thickness / 2 + o.d / 2; o.x = q.q.x + nx * off; o.y = q.q.y + ny * off; return 'wall'; }
+    }
+    if (pr.lotAlign && P.lot && P.lot.length > 2) {
+      const L = P.lot; const cx = L.reduce((a, q) => a + q.x, 0) / L.length, cy = L.reduce((a, q) => a + q.y, 0) / L.length;
+      let best = -1, bd = placing ? 3 : 0.5; const p = { x: o.x, y: o.y };
+      for (let k = 0; k < L.length; k++) { const a = L[k], b = L[(k + 1) % L.length]; const q = projectOnSeg(p, a, b); const dd = Math.abs(q.d - o.d / 2); if (dd < bd) { bd = dd; best = k; } }
+      if (best >= 0) { const a = L[best], b = L[(best + 1) % L.length]; const q = projectOnSeg(p, a, b); const ang = Math.atan2(b.y - a.y, b.x - a.x); let nx = -Math.sin(ang), ny = Math.cos(ang); if ((cx - q.q.x) * nx + (cy - q.q.y) * ny < 0) { nx = -nx; ny = -ny; }
+        o.rot = ang; o.x = q.q.x + nx * o.d / 2; o.y = q.q.y + ny * o.d / 2; return 'lot'; }
+    }
+    // flush with a neighbour that has the same rotation (to 90°)
+    const tol = 3 * IN; let sx = 0, sy = 0, fx = tol, fy = tol;
+    for (const n of P.objects) { if (n === o || n.hidden) continue; let dr = ((o.rot - n.rot) % (Math.PI / 2) + Math.PI / 2) % (Math.PI / 2); if (Math.min(dr, Math.PI / 2 - dr) > 0.02) continue;
+      const c = Math.cos(n.rot), sn = Math.sin(n.rot); const lx = (o.x - n.x) * c + (o.y - n.y) * sn, ly = -(o.x - n.x) * sn + (o.y - n.y) * c;
+      const quarter = Math.round(((o.rot - n.rot) / (Math.PI / 2))) & 1; const ow = quarter ? o.d : o.w, od = quarter ? o.w : o.d;
+      const ovY = Math.abs(ly) < (od + n.d) / 2 - 1e-3, ovX = Math.abs(lx) < (ow + n.w) / 2 - 1e-3;
+      if (ovY) for (const tgt of [(ow + n.w) / 2, -(ow + n.w) / 2]) { const e = Math.abs(lx - tgt); if (e < fx) { fx = e; sx = (tgt - lx); } }
+      if (ovX) for (const tgt of [(od + n.d) / 2, -(od + n.d) / 2]) { const e = Math.abs(ly - tgt); if (e < fy) { fy = e; sy = (tgt - ly); } }
+      if (sx || sy) { o.x += sx * c - sy * sn; o.y += sx * sn + sy * c; return 'object'; }
+    }
+    return '';
   }
   fitBackground() { const bg = store.p.background; if (!bg) return; this.fit(); }
   addWall(a: Pt, b: Pt) {
@@ -518,7 +545,12 @@ export function drawPlan(c: CanvasRenderingContext2D, P0: Project, v: ViewXf, W:
         else if (op.style === 'garage') { const sg = op.flip ? -1 : 1; const dep = Math.min(op.height, 2.2) * sg; c.moveTo(a.x, a.y); c.lineTo(a.x + n.x * dep, a.y + n.y * dep); c.lineTo(b.x + n.x * dep, b.y + n.y * dep); c.lineTo(b.x, b.y); }
         else { const sg = op.flip ? -1 : 1; const k = 4; for (let j = 0; j <= k; j++) { const t = j / k; const z = (j % 2) * 0.12 * sg; const q = { x: a.x + (b.x - a.x) * t + n.x * z, y: a.y + (b.y - a.y) * t + n.y * z }; j ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y); } }
         c.stroke(); c.setLineDash([]);
-      } else if (op.kind === 'door' && op.style === 'french') {
+      } else if (op.kind === 'door' && op.style === 'barn') {
+        const sg = op.flip ? -1 : 1; const z = (h + 0.05) * sg; const two = op.width > 50 * IN; c.lineWidth = 3 * px;
+        c.beginPath(); if (two) { for (const [q, dir] of [[a, -1], [b, 1]] as [Pt, number][]) { c.moveTo(q.x + n.x * z, q.y + n.y * z); c.lineTo(q.x + d.x * dir * op.width / 2 + n.x * z, q.y + d.y * dir * op.width / 2 + n.y * z); } }
+        else { c.moveTo(b.x + n.x * z, b.y + n.y * z); c.lineTo(b.x + d.x * op.width + n.x * z, b.y + d.y * op.width + n.y * z); } c.stroke();
+        c.lineWidth = 1 * px; c.setLineDash([5 * px, 3 * px]); c.beginPath(); c.moveTo(a.x + n.x * z, a.y + n.y * z); c.lineTo(b.x + n.x * z, b.y + n.y * z); c.stroke(); c.setLineDash([]);
+      } else if (op.kind === 'door' && (op.style === 'french' || op.style === 'double')) {
         const sgn = op.flip ? -1 : 1; const hw = op.width / 2;
         for (const [hinge, other] of [[a, ctr], [b, ctr]] as [Pt, Pt][]) {
           const open = { x: hinge.x + n.x * sgn * hw, y: hinge.y + n.y * sgn * hw }; c.beginPath(); c.moveTo(hinge.x, hinge.y); c.lineTo(open.x, open.y); c.stroke();
@@ -537,13 +569,18 @@ export function drawPlan(c: CanvasRenderingContext2D, P0: Project, v: ViewXf, W:
         c.moveTo(a.x + n.x * q, a.y + n.y * q); c.lineTo(m.x + d.x * op.width * 0.08 + n.x * q, m.y + d.y * op.width * 0.08 + n.y * q);
         c.moveTo(m.x - d.x * op.width * 0.08 - n.x * q, m.y - d.y * op.width * 0.08 - n.y * q); c.lineTo(b.x - n.x * q, b.y - n.y * q); c.stroke();
       } else { c.setLineDash([3 * px, 3 * px]); c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y); c.stroke(); c.setLineDash([]); }
+      if (op.header && HEADER_BY_KEY[op.header] && !o.print) { const L2 = headerLen(op.width, op.header) / 2; c.strokeStyle = '#b07a2a'; c.lineWidth = 2 * px; c.setLineDash([7 * px, 4 * px]); c.beginPath(); c.moveTo(ctr.x - d.x * L2, ctr.y - d.y * L2); c.lineTo(ctr.x + d.x * L2, ctr.y + d.y * L2); c.stroke(); c.setLineDash([]);
+        { const sg = op.flip ? 1 : -1; c.save(); c.translate(ctr.x + n.x * (h + 14 * px) * sg, ctr.y + n.y * (h + 14 * px) * sg); let ang = Math.atan2(d.y, d.x); if (ang > Math.PI / 2 || ang < -Math.PI / 2) ang += Math.PI; c.rotate(ang); c.font = `600 ${10 * px}px system-ui`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillStyle = '#8a5a12'; c.fillText('HDR ' + HEADER_BY_KEY[op.header].name, 0, 0); c.restore(); } }
     }
     if (selWall === w.id && o.handles) for (const q of [w.a, w.b]) { c.fillStyle = '#fff'; c.strokeStyle = '#1c7ed6'; c.lineWidth = 2 * px; c.beginPath(); c.arc(q.x, q.y, 7 * px, 0, 7); c.fill(); c.stroke(); }
   }
   // objects
   for (const ob of P.objects) {
     const cs = objCorners(ob); c.beginPath(); const fp = OBJECT_PRESETS[ob.kind]?.fp;
-    if (fp === 'circle') c.ellipse(ob.x, ob.y, ob.w / 2, ob.d / 2, ob.rot, 0, Math.PI * 2); else cs.forEach((q, i) => i ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y)); c.closePath();
+    const shp = OBJECT_PRESETS[ob.kind]?.shape; const isPool = shp === 'pool';
+    const poly = (pts: Pt[]) => { const cr = Math.cos(ob.rot), sr = Math.sin(ob.rot); c.beginPath(); pts.forEach((q, i) => { const X = ob.x + q.x * cr - q.y * sr, Y = ob.y + q.x * sr + q.y * cr; i ? c.lineTo(X, Y) : c.moveTo(X, Y); }); c.closePath(); };
+    if (isPool) { const ol = poolOutline(ob.shape || OBJECT_PRESETS[ob.kind]?.init?.shape || 'rect', ob.w, ob.d); poly(offsetOutline(ol, 12 * IN)); c.fillStyle = '#e4dccbcc'; c.fill(); c.strokeStyle = '#8a8070'; c.lineWidth = 1 * px; c.stroke(); poly(ol); }
+    else if (fp === 'circle') c.ellipse(ob.x, ob.y, ob.w / 2, ob.d / 2, ob.rot, 0, Math.PI * 2); else cs.forEach((q, i) => i ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y)); c.closePath();
     c.fillStyle = ob.color + 'cc'; c.fill(); const isSel = o.sel?.kind === 'object' && o.sel.id === ob.id; c.strokeStyle = isSel ? '#1c7ed6' : '#555'; c.lineWidth = (isSel ? 2.5 : 1) * px; c.stroke();
     // front marker
     c.beginPath(); c.moveTo(cs[2].x, cs[2].y); c.lineTo(cs[3].x, cs[3].y); c.lineWidth = 3 * px; c.stroke();

@@ -1,5 +1,5 @@
 import { store, polyArea, polyPerimeter, wallLen, roomOutline, FLOORS, Project, TCFG_DEFAULTS, TakeoffCfg, DEFAULT_OPTIONS } from './model';
-import { CAT_BY_KEY, OPENINGS } from './catalog';
+import { CAT_BY_KEY, OPENINGS, MATS, HEADER_BY_KEY, headerLen } from './catalog';
 import { FT, IN } from './units';
 
 export type Unit = 'sq ft' | 'lf' | 'ea' | 'cu yd' | 'tons' | 'pallets';
@@ -48,7 +48,8 @@ export function takeoff(P: Project = store.p) {
     else { floorSf += A; add('floor:' + r.floor, `${mat} flooring`, A, 'sq ft', '', DEFAULT_WASTE[r.floor] || 0); }
     if (r.curb) { curbLf += per; add('curb', 'Concrete curbing', per, 'lf'); }
   }
-  for (const o of P.openings) { const it = OPENINGS.find(x => x.style === (o.style || '') && x.kind === o.kind); const nm = (it?.name.replace(/\s*\d.*$/, '') || o.kind) + ` ${Math.round(o.width / IN)}"x${Math.round(o.height / IN)}"`; add('op:' + nm, nm, 1, 'ea'); }
+  for (const o of P.openings) { const it = OPENINGS.find(x => x.style === (o.style || '') && x.kind === o.kind); const nm = (it?.name.replace(/\s*\d.*$/, '') || o.kind) + ` ${Math.round(o.width / IN)}"x${Math.round(o.height / IN)}"`; add('op:' + nm, nm, 1, 'ea');
+    if (o.header && HEADER_BY_KEY[o.header]) { const hd = HEADER_BY_KEY[o.header]; const l = add('hdr:' + o.header, `Header ${hd.name}`, headerLen(o.width, o.header) / FT, 'lf'); if (l) { const L: any = l; L.n = (L.n || 0) + 1; l.note = `${L.n} opening${L.n > 1 ? 's' : ''} · cut length incl. bearing`; } } }
   for (const o of P.objects) {
     const it = CAT_BY_KEY[o.kind]; const A = (o.w * o.d) / SQFT; const per = 2 * (o.w + o.d) / FT;
     if (o.kind === 'sod') hardscape('grass', A, per, 'Sod');
@@ -56,11 +57,14 @@ export function takeoff(P: Project = store.p) {
     else if (o.kind === 'slab' || o.kind === 'driveway' || o.kind === 'pad') hardscape('concrete', A, per, 'Concrete flatwork');
     else if (o.kind === 'mulch') hardscape('mulch', A, per, 'Mulch');
     else if (o.kind === 'rock') hardscape('rock', A, per, 'Rock');
+    else if (it && ['Ground cover', 'Patios & paths', 'Driveways'].includes(it.cat) && it.fp !== 'circle' && o.h < 0.3 && !/step|light/i.test(o.kind)) { const mn = MATS[it.mset || '']?.[o.mat ?? 0]?.name; const nm = o.name + (mn ? ` — ${mn}` : ''); add('obj:' + o.kind + (o.mat ?? 0), nm, A, 'sq ft'); if (it.cat !== 'Ground cover') imperviousSf += A; }
+    else if (it && it.cat === 'Decks & docks' && /deck|dock/.test(o.kind)) { const mn = MATS[it.mset || '']?.[o.mat ?? 0]?.name; add('obj:' + o.kind + (o.mat ?? 0), o.name + (mn ? ` — ${mn}` : ''), A, 'sq ft'); }
+    else if (it && ((it.cat === 'Fences & gates' && !/gate/i.test(o.kind)) || it.cat === 'Walls & edging')) { const mn = MATS[it.mset || '']?.[o.mat ?? 0]?.name; add('obj:' + o.kind + (o.mat ?? 0), o.name.replace(/\s*\d+'.*$/, '') + (mn ? ` — ${mn}` : ''), o.w / FT, 'lf'); }
     else if (o.kind === 'cage') { add('cage-lf', 'Screen cage perimeter', per, 'lf'); add('cage-sf', 'Screen cage area (walls + roof)', (per * FT * o.h + o.w * o.d) / SQFT, 'sq ft'); imperviousSf += 0; }
     else if (it && it.shape === 'slab' && o.h < 0.15) { add('obj:' + o.kind, o.name, A, 'sq ft'); imperviousSf += A; }
     else if (it && ['fence', 'fenceRail', 'hedge'].includes(it.shape) || o.kind === 'hedge' || o.kind === 'seawall') add('obj:' + o.kind, o.name.replace(/\s*\d+'.*$/, ''), o.w / FT, 'lf');
     else { add('obj:' + o.name, o.name, 1, 'ea'); if (/^(pool|spa)/.test(o.kind)) imperviousSf += A;
-      if (/^pool/.test(o.kind)) { const q: any = o; const k = q.shape === 'free' || (!q.shape && o.kind !== 'pool-rect') ? 0.85 : q.shape === 'kidney' ? 0.8 : q.shape === 'L' ? 0.75 : 1; const Lf = o.w / FT, Wf = o.d / FT; const avg = ((q.depth1 ?? 3.5 * FT) + (q.depth2 ?? 6 * FT)) / 2 / FT; const sf = Lf * Wf * k;
+      if (CAT_BY_KEY[o.kind]?.shape === 'pool') { const q: any = o; const k = q.shape === 'free' || (!q.shape && o.kind !== 'pool-rect') ? 0.85 : q.shape === 'kidney' ? 0.8 : q.shape === 'L' ? 0.75 : 1; const Lf = o.w / FT, Wf = o.d / FT; const avg = ((q.depth1 ?? 3.5 * FT) + (q.depth2 ?? 6 * FT)) / 2 / FT; const sf = Lf * Wf * k;
         const ex = add('poolexc', 'Pool excavation (1 ft over-dig)', ((Lf + 2) * (Wf + 2) * k * (avg + 1)) / 27 + (q.spa ? 3 : 0), 'cu yd'); if (ex) ex.note = `≈ ${Math.round(sf * avg * 7.48 + (q.spa ? 600 : 0)).toLocaleString()} gallons`;
         add('poolint', 'Pool interior finish (floor + walls)', sf + 2 * (Lf + Wf) * k * avg, 'sq ft'); add('poolcoping', 'Pool coping', 2 * (Lf + Wf) * Math.sqrt(k), 'lf'); if (q.steps) add('poolsteps', 'Pool step sets', q.steps, 'ea'); if (q.spa) add('spa', 'Attached spa', 1, 'ea'); } }
   }
