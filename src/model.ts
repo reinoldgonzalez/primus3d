@@ -12,7 +12,7 @@ export interface Measure { id: string; a: V3; b: V3 }
 export interface Background { assetId: string; x: number; y: number; mpp: number; rot: number; opacity: number; wpx: number; hpx: number; locked: boolean; visible: boolean; name: string; in3d?: boolean; inPdf?: boolean; year?: number; source?: string }
 export interface ScanRef { assetId: string; name: string; format: string; scale: number; x: number; y: number; z: number; rotY: number; visible: boolean; opacity: number; cutHeight: number; showInPlan: boolean; calibrated: boolean; upZ: boolean; source: string }
 export interface PhotoItem { id: string; kind: string; x: number; y: number; s: number; flip?: boolean; pts?: { x: number; y: number }[]; mat?: string }
-export interface PhotoDesign { id: string; assetId: string; name: string; wpx: number; hpx: number; horizon: number; items: PhotoItem[] }
+export interface PhotoDesign { id: string; assetId: string; name: string; wpx: number; hpx: number; horizon: number; items: PhotoItem[]; ref?: { pts: { x: number; y: number }[]; w: number; h: number }; meas?: { a: { x: number; y: number }; b: { x: number; y: number } }[] }
 export interface Defaults { wallHeight: number; wallThickness: number; doorW: number; doorH: number; winW: number; winH: number; sill: number; ceiling: number }
 export interface Project {
   id: string; name: string; client: string; address: string; notes: string; units: UnitSystem;

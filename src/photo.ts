@@ -2,6 +2,8 @@
 // Perspective is approximated from a horizon line: things lower in the photo (closer) are drawn larger,
 // and material textures shrink toward the horizon.
 import { store, uid, PhotoDesign, PhotoItem } from './model';
+import { homography } from './perspective';
+import { fmtLen } from './units';
 
 export const PHOTO_MATS: Record<string, { label: string; draw: (c: CanvasRenderingContext2D, s: number) => void; size: number }> = {
   sod: { label: 'Sod / lawn', size: 64, draw: (c, s) => { c.fillStyle = '#5f9442'; c.fillRect(0, 0, s, s); for (let i = 0; i < 220; i++) { c.strokeStyle = ['#4d7f35', '#79ad55', '#68a048'][i % 3]; c.beginPath(); const x = rnd(i) * s, y = rnd(i + 99) * s; c.moveTo(x, y); c.lineTo(x + (rnd(i + 7) - 0.5) * 3, y - 4 - rnd(i + 3) * 4); c.stroke(); } } },
@@ -37,10 +39,11 @@ const BASE_H: Record<string, number> = { palm: 0.55, tree: 0.6, shrub: 0.12, flo
 const patCache = new Map<string, HTMLCanvasElement>();
 function patCanvas(k: string) { let cv = patCache.get(k); if (!cv) { const m = PHOTO_MATS[k]; cv = document.createElement('canvas'); cv.width = cv.height = m.size; m.draw(cv.getContext('2d')!, m.size); patCache.set(k, cv); } return cv; }
 
-export type PhotoTool = 'select' | 'area' | 'curb' | 'horizon' | 'sprite';
+export type PhotoTool = 'select' | 'area' | 'curb' | 'horizon' | 'sprite' | 'refrect' | 'pmeasure';
 
 export class PhotoView {
   ctx: CanvasRenderingContext2D; img: HTMLImageElement | null = null; design: PhotoDesign | null = null;
+  onRefDone: ((pts: { x: number; y: number }[]) => void) | null = null;
   tool: PhotoTool = 'select'; sprite = 'palm'; mat = 'mulch'; draft: { x: number; y: number }[] = []; selId: string | null = null; before = false;
   private xf = { s: 1, ox: 0, oy: 0 }; private drag: any = null; private pointers = new Map<number, any>(); private pinch: any = null;
   onChange: () => void = () => {};
@@ -71,6 +74,8 @@ export class PhotoView {
     const p = this.toImg(e);
     if (this.pointers.size === 2 && this.selId) { const it = this.design.items.find(i => i.id === this.selId); const [a, b] = [...this.pointers.values()]; if (it && !it.pts) { this.pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), s: it.s, it }; this.drag = null; } return; }
     if (this.tool === 'horizon') { this.drag = { kind: 'horizon' }; this.setHorizon(p.y); return; }
+    if (this.tool === 'refrect') { this.draft.push(p); this.draw(); this.onChange(); if (this.draft.length === 4) this.onRefDone?.(this.draft.slice()); return; }
+    if (this.tool === 'pmeasure') { this.draft.push(p); if (this.draft.length === 2) { const [a, b] = this.draft; this.draft = []; store.mutate(() => { (this.design!.meas ||= []).push({ a, b }); }); } this.draw(); return; }
     if (this.tool === 'area' || this.tool === 'curb') { if (this.draft.length > 2 && this.tool === 'area' && Math.hypot(p.x - this.draft[0].x, p.y - this.draft[0].y) < 20 / this.xf.s) { this.finishDraft(); return; } this.draft.push(p); this.draw(); return; }
     if (this.tool === 'sprite') { const it: PhotoItem = { id: uid(), kind: this.sprite, x: p.x, y: p.y, s: 1 }; store.mutate(() => this.design!.items.push(it)); this.selId = it.id; this.tool = 'select'; this.onChange(); this.draw(); return; }
     const it = this.hitItem(p); this.selId = it?.id || null; this.onChange();
@@ -87,6 +92,10 @@ export class PhotoView {
     this.draw();
   }
   up(e: PointerEvent) { this.pointers.delete(e.pointerId); if (this.pinch) { if (this.pointers.size < 2) { store.mutate(() => {}); this.pinch = null; } return; } if (this.drag?.kind === 'move') store.end(); if (this.drag?.kind === 'horizon') store.mutate(() => {}); this.drag = null; }
+  /** Ground distance in meters between two photo points, from the known reference rectangle (flat ground only). */
+  groundDist(a: { x: number; y: number }, b: { x: number; y: number }): number | null {
+    const r = this.design?.ref; if (!r) return null; const H = homography(r.pts, [{ x: 0, y: 0 }, { x: r.w, y: 0 }, { x: r.w, y: r.h }, { x: 0, y: r.h }]); const A = H(a.x, a.y), B = H(b.x, b.y); const d = Math.hypot(A.x - B.x, A.y - B.y); return isFinite(d) ? d : null;
+  }
   setHorizon(y: number) { const d = this.design!; d.horizon = Math.max(0.02, Math.min(0.95, y / d.hpx)); this.draw(); }
   finishDraft() {
     if (!this.design) return; const need = this.tool === 'area' ? 3 : 2;
@@ -126,6 +135,9 @@ export class PhotoView {
     c.setTransform(xf.s, 0, 0, xf.s, xf.ox, xf.oy); const px = 1 / xf.s;
     if (this.tool === 'horizon' || this.drag?.kind === 'horizon') { c.strokeStyle = '#ffd43b'; c.lineWidth = 2 * px; c.setLineDash([10 * px, 6 * px]); c.beginPath(); c.moveTo(0, hz); c.lineTo(d.wpx, hz); c.stroke(); c.setLineDash([]); }
     if (this.draft.length) { c.strokeStyle = '#ffd43b'; c.lineWidth = 3 * px; c.beginPath(); this.draft.forEach((q, k) => k ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y)); c.stroke(); for (const q of this.draft) { c.fillStyle = '#ffd43b'; c.beginPath(); c.arc(q.x, q.y, 6 * px, 0, 7); c.fill(); } }
+    if (d.ref) { c.strokeStyle = '#22c55e'; c.lineWidth = 2 * px; c.setLineDash([5 * px, 4 * px]); c.beginPath(); d.ref.pts.forEach((q, k) => k ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y)); c.closePath(); c.stroke(); c.setLineDash([]); }
+    for (const m of d.meas || []) { const L = this.groundDist(m.a, m.b); c.strokeStyle = '#f97316'; c.lineWidth = 3 * px; c.beginPath(); c.moveTo(m.a.x, m.a.y); c.lineTo(m.b.x, m.b.y); c.stroke(); for (const q of [m.a, m.b]) { c.fillStyle = '#f97316'; c.beginPath(); c.arc(q.x, q.y, 5 * px, 0, 7); c.fill(); }
+      if (L != null) { const t = fmtLen(L, { short: true }); c.font = `bold ${32 * px}px system-ui`; const tw = c.measureText(t).width; const mx = (m.a.x + m.b.x) / 2, my = (m.a.y + m.b.y) / 2; c.fillStyle = '#000b'; c.fillRect(mx - tw / 2 - 8 * px, my - 42 * px, tw + 16 * px, 40 * px); c.fillStyle = '#fff'; c.fillText(t, mx - tw / 2, my - 12 * px); } }
     const sel = d.items.find(i => i.id === this.selId);
     if (sel) { c.strokeStyle = '#4dabf7'; c.lineWidth = 2 * px; c.setLineDash([6 * px, 4 * px]);
       if (sel.pts) { c.beginPath(); sel.pts.forEach((q, k) => k ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y)); if (sel.kind === 'area') c.closePath(); c.stroke(); }

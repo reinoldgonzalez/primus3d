@@ -41,7 +41,7 @@ function solve(A: number[][], b: number[]) { const n = b.length; const M = A.map
     for (let r = 0; r < n; r++) if (r !== i) { const f = M[r][i] / M[i][i]; for (let c = i; c <= n; c++) M[r][c] -= f * M[i][c]; } }
   return M.map((r, i) => r[n] / r[i]); }
 /** Homography mapping points p[i] → q[i]. */
-function homography(p: { x: number; y: number }[], q: { x: number; y: number }[]) {
+export function homography(p: { x: number; y: number }[], q: { x: number; y: number }[]) {
   const A: number[][] = [], b: number[] = [];
   for (let i = 0; i < 4; i++) { const { x, y } = p[i], { x: u, y: v } = q[i]; A.push([x, y, 1, 0, 0, 0, -u * x, -u * y]); b.push(u); A.push([0, 0, 0, x, y, 1, -v * x, -v * y]); b.push(v); }
   const h = solve(A, b); return (x: number, y: number) => { const w = h[6] * x + h[7] * y + 1; return { x: (h[0] * x + h[1] * y + h[2]) / w, y: (h[3] * x + h[4] * y + h[5]) / w }; };

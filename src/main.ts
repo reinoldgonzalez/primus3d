@@ -93,6 +93,7 @@ function renderDock() {
     { id: 'pplant', icon: '🌴', label: 'Plants & items', on: photo.tool === 'sprite', act: () => photoSpritePicker() },
     { id: 'parea', icon: '🟫', label: 'Material area', on: photo.tool === 'area', act: () => photoMatPicker() },
     { id: 'pcurb', icon: '〰️', label: 'Curbing', on: photo.tool === 'curb', act: () => { photo.tool = 'curb'; photo.draft = []; renderDock(); updateHint(); } },
+    { id: 'pmeas', icon: '📏', label: 'Measure', on: photo.tool === 'refrect' || photo.tool === 'pmeasure', act: () => photoMeasure() },
     { id: 'phz', icon: '🌅', label: 'Horizon', on: photo.tool === 'horizon', act: () => { photo.tool = photo.tool === 'horizon' ? 'select' : 'horizon'; renderDock(); updateHint(); photo.draw(); } },
     { id: 'pbefore', icon: '👁️', label: 'Hold: before', act: () => {} },
   ];
@@ -143,6 +144,21 @@ async function arMenu() {
     modal('AR', h('div', {}, mv, h('p', { class: 'muted' }, 'On Android phones with AR: tap “View in your space”. On a computer you can spin the model; open this on a phone for AR.')), [{ label: 'Close', value: null }], { wide: true });
   } catch (e: any) { console.error(e); toast('Could not make the AR model: ' + (e.message || e), 6000); }
 }
+/** Measure on a yard photo: tap the 4 corners of a flat rectangle you know (paver, slab, mat), then tap two ground points. */
+async function photoMeasure(reset = false) {
+  const d = photo.design; if (!d) { toast('Open a photo first'); return; }
+  if (photo.tool === 'pmeasure' || photo.tool === 'refrect') { photo.tool = 'select'; photo.draft = []; renderDock(); updateHint(); photo.draw(); return; }
+  if (d.ref && !reset) { const r = await modal('Measure on the photo', h('p', {}, `Reference: ${fmtLen(d.ref.w, { short: true })} × ${fmtLen(d.ref.h, { short: true })} rectangle. Tap two points on the ground to measure between them.`), [{ label: 'New reference', value: 'new' }, { label: 'Clear measurements', value: 'clear' }, { label: 'Measure', primary: true, value: 'go' }]);
+    if (r === 'new') return photoMeasure(true); if (r === 'clear') { store.mutate(() => { d.meas = []; }); photo.draw(); return; } if (r !== 'go') return; photo.tool = 'pmeasure'; photo.draft = []; renderDock(); updateHint(); return; }
+  const ok = await modal('Measure on the photo', h('div', {}, h('p', {}, 'Find something flat and rectangular on the ground that you know the size of — a paver, a 2×2 ft tile, a concrete slab joint, a door mat, or two tape marks.'), h('p', {}, 'Tap its 4 corners in order going around it. Then type its two side lengths.'), h('p', { class: 'muted' }, 'Measures flat ground only (not walls or roofs). Expect about ±5% — use the biggest reference you can (a whole slab beats one paver) and measure on site before ordering.')), [{ label: 'Cancel', value: null }, { label: 'Tap 4 corners', primary: true, value: true }]);
+  if (!ok) return; photo.tool = 'refrect'; photo.draft = []; renderDock(); updateHint();
+  photo.onRefDone = async pts => {
+    const a = await prompt('Reference size', 'Length of the 1st side (corner 1 → 2):', '', 'e.g. 2  ·  16"  ·  12 6'); const w = a ? parseLen(a.includes("'") || a.includes('"') || /m$/.test(a) ? a : a + "'") : 0;
+    const b = w ? await prompt('Reference size', 'Length of the 2nd side (corner 2 → 3):', a || '', 'e.g. 2  ·  16"') : null; const hh = b ? parseLen(b.includes("'") || b.includes('"') || /m$/.test(b) ? b : b + "'") : 0;
+    photo.draft = []; if (!w || !hh) { photo.tool = 'select'; renderDock(); updateHint(); photo.draw(); toast('Measuring cancelled'); return; }
+    store.mutate(() => { d.ref = { pts, w, h: hh }; }); photo.tool = 'pmeasure'; renderDock(); updateHint(); photo.draw(); toast('Now tap two points on the ground to measure', 4000);
+  };
+}
 function setTool(t: Tool) { if (view !== 'plan') setView('plan'); if (t !== 'select' && store.sel) store.select(null); if (t !== 'room') plan.roomPreset = null; plan.eraser = false; plan.fenceKind = null; plan.setTool(t); renderDock(); updateHint(); }
 
 const HINTS: Record<string, string> = {
@@ -157,6 +173,8 @@ function updateHint() {
   app.classList.toggle('calib', (view === 'plan' && plan.tool === 'calibrate') || (view === '3d' && (v3.tool === 'calScan' || v3.tool === 'floorScan')));
   const el = $('#hint'); let t = '';
   if (view === 'plan') { t = HINTS[plan.tool] || ''; if (plan.tool === 'wall' && plan.wallStart) t = 'Tap the next corner, or type the length below and press Add.'; if (plan.tool === 'calibrate' && plan.calA) t = 'Now tap the other end of the known length.'; if (plan.tool === 'room' && plan.roomPreset) t = `${plan.roomPreset.name}: drag a rectangle, or tap each corner (tap the first corner or ✅ Done to finish). Snaps to lot lines and the house.`; if (plan.tool === 'wall' && plan.fenceKind) t = 'Fence: tap where it starts, then each corner. ✅ Done to finish.'; if (plan.eraser) t = 'Eraser: tap anything to delete it, one at a time. Tap 🧽 again to stop.'; if (!store.p.walls.length && plan.tool === 'select' && store.p.scan) t = 'The dark lines are a slice through your scan. Use 📏 Draw walls to trace over them (Scan settings: ☰ menu).'; else if (!store.p.walls.length && !store.p.rooms.length && plan.tool === 'select' && !store.p.background) t = 'Start with ⬛ Quick room (type the size) or 📏 Draw walls. Tip: ☰ menu has blueprint, scan and templates.'; }
+  else if (view === 'photo' && photo.tool === 'refrect') t = `Tap corner ${photo.draft.length + 1} of 4 of the known rectangle, going around it.`;
+  else if (view === 'photo' && photo.tool === 'pmeasure') t = 'Tap two points on the ground to measure. Tap 📏 again to stop.';
   else if (view === '3d') t = v3.tool === 'measure' ? 'Tap two points on the model or scan to measure.' : v3.tool === 'calScan' ? 'Tap two points on the scan whose real distance you know.' : v3.tool === 'floorScan' ? 'Tap a spot on the scan floor.' : 'One finger: orbit · two fingers: zoom/pan · tap to select, drag a selected item to move it.';
   else if (view === 'walk') t = 'Left pad: walk · drag on screen: look around. Keyboard: W A S D + mouse.';
   else t = photo.tool === 'area' ? 'Tap around the area to fill. Tap the first point or ✅ Done to finish.' : photo.tool === 'curb' ? 'Tap along the curb line, then ✅ Done.' : photo.tool === 'horizon' ? 'Drag to where the ground meets the horizon (sets perspective).' : photo.tool === 'sprite' ? 'Tap on the photo to place it.' : 'Tap an item to select · drag to move · pinch to resize. Hold 👁️ to see the before photo.';
@@ -408,7 +426,7 @@ async function openMenu() {
     F('⬆️', 'Upload plan or photos (auto-convert to 3D)', 'image/*,application/pdf,.pdf,video/*,.glb,.gltf,.obj,.ply,.stl,.usdz,.json,.heic', fs => uploadFiles(fs), true),
     I('📍', 'Start from address (lot lines + aerial)', () => startFromAddress()), I('📐', 'Lot lines & setbacks', () => lotPanel()), I('📶', 'Make plan reading work offline (~33 MB, once)', async () => { toast('Downloading the text reader…', 4000); const ok = await warmOcr(); if (ok) localStorage.setItem('p3d-ocr-warm', '1'); toast(ok ? 'Done — plan text reading now works without internet.' : 'Download failed — try again on Wi-Fi.', 5000); }),
     F('🗺️', 'Trace a blueprint / aerial by hand (no auto-convert)', 'image/*,application/pdf,.pdf,.heic', fs => importBlueprint(fs[0])),
-    I('📱', 'Scan with iPhone / iPad LiDAR (free apps)', () => lidarHelp()), F('🧊', 'Import 3D scan file (GLB, OBJ, PLY, USDZ, RoomPlan)', '', fs => importScan(fs[0])),
+    I('📱', 'Scan coach: scan a room or yard with free apps', () => lidarHelp()), F('🧊', 'Import 3D scan file (GLB, OBJ, PLY, USDZ, RoomPlan)', '', fs => importScan(fs[0])),
     I('🏊', 'Add pool + deck + cage + equipment pad', () => poolPreset()), I('🧰', 'Templates', () => templatesMenu()),
     F('📥', 'Open project file (.json)', '.json,application/json', fs => importJSON(fs[0])), I('💾', 'Save project file (.json backup)', () => exportJSON()),
     I('📏', `Units: ${getUnits() === 'imperial' ? 'feet & inches' : 'metric'} (tap to switch)`, () => { const u = getUnits() === 'imperial' ? 'metric' : 'imperial'; setUnits(u); store.mutate(p => { p.units = u; }); }),
@@ -575,6 +593,7 @@ async function importScan(f: File) {
     if (arch) { applyArch(arch); msg = `RoomPlan detected: ${arch.walls.length} walls, ${arch.openings.length} doors/windows added — all editable.`; }
     setView('3d'); setTimeout(() => v3.fitView(), 400); toast(msg, 6000);
     store.select({ kind: 'scan', id: 'scan' });
+    if (!arch) setTimeout(() => scanCheck(size, photoScan), 1200);
   } catch (e: any) { console.error(e); toast('Could not load scan: ' + (e.message || e), 6000); }
 }
 function renderScanPanel() {
@@ -706,15 +725,35 @@ function creatorHelp() {
     h('p', { class: 'muted' }, 'Tips: walk slowly around the area, keep everything in view, good light, avoid mirrors and glass. iPhone/iPad Pro? A LiDAR scan is faster and already real size.'),
     fileBtn('btn primary', '', ['🧊 Import the .glb from Creator'], fs => importScan(fs[0]))), [{ label: 'Close' }]);
 }
+/** After a scan import: level the floor and confirm the size (the two things that go wrong most). */
+async function scanCheck(size: { x: number; y: number; z: number }, photoScan: boolean) {
+  const r = await modal('Check your scan', h('div', {}, h('p', {}, `It measures ${fmtLen(size.x, { short: true })} × ${fmtLen(size.z, { short: true })}, ${fmtLen(size.y, { short: true })} tall.`),
+    h('ol', { class: 'help' }, h('li', {}, h('b', {}, 'Level: '), 'tap “Set floor”, then tap a spot on the scan floor or ground.'), h('li', {}, h('b', {}, 'Size: '), photoScan ? 'this photo scan is not real size yet — tap “Set scale” and tap both ends of something you measured.' : 'LiDAR scans are real size. If a door does not look 6\' 8", tap “Set scale”.'))),
+    [{ label: 'Set floor', value: 'floor' }, { label: 'Set scale', primary: photoScan, value: 'scale' }, { label: 'Looks right', primary: !photoScan, value: 'ok' }]);
+  if (r === 'floor') { v3.setTool('floorScan'); updateHint(); toast('Tap the floor of the scan', 4000); }
+  if (r === 'scale') { v3.setTool('calScan'); updateHint(); toast('Tap both ends of something you know the length of', 5000); }
+}
 function lidarHelp() {
-  modal('Scan with iPhone / iPad LiDAR', h('div', {},
-    h('p', {}, 'Works on iPhone Pro / Pro Max (12 and newer) and iPad Pro. The scan comes in at real size — no measuring.'),
-    h('ol', { class: 'help' },
-      h('li', {}, 'Install a free app: ', h('a', { href: 'https://apps.apple.com/us/app/3d-scanner-app/id1419913995', target: '_blank', rel: 'noopener' }, '3D Scanner App'), ' or ', h('a', { href: 'https://apps.apple.com/us/app/polycam-3d-scanner-modeling/id1532482376', target: '_blank', rel: 'noopener' }, 'Polycam'), '.'),
-      h('li', {}, 'Rooms: use the ', h('b', {}, 'Room / RoomPlan'), ' mode for walls, doors and windows that become editable here. Yards: use ', h('b', {}, 'LiDAR'), ' mode and walk slowly.'),
-      h('li', {}, 'Export / Share as ', h('b', {}, 'USDZ'), ' or ', h('b', {}, 'GLB'), ' (RoomPlan JSON works too) and save it to Files.'),
-      h('li', {}, 'Tap the button below and pick the file.')),
-    fileBtn('btn primary', '', ['📥 Import the scan file'], fs => importScan(fs[0]))), [{ label: 'Close' }]);
+  const A = (href: string, t: string) => h('a', { href, target: '_blank', rel: 'noopener' }, t);
+  modal('Scan coach', h('div', {},
+    h('p', {}, 'Free apps, no account needed for the basics. LiDAR phones (iPhone 12 Pro and newer Pro, iPad Pro) give real size; other phones need one known measurement.'),
+    h('h4', {}, '1 · Pick an app'),
+    h('ul', { class: 'help' },
+      h('li', {}, A('https://scaniverse.com/', 'Scaniverse'), ' (free, iPhone + Android): best for yards, pools and outside of the house.'),
+      h('li', {}, A('https://poly.cam/', 'Polycam'), ' (free tier): ', h('b', {}, 'Room'), ' mode gives walls, doors and windows that become editable here.'),
+      h('li', {}, A('https://apps.apple.com/us/app/3d-scanner-app/id1419913995', '3D Scanner App'), ' (free, iPhone LiDAR): RoomPlan rooms and LiDAR meshes.')),
+    h('h4', {}, '2 · Scan it right'),
+    h('ul', { class: 'help' },
+      h('li', {}, '☀️ Even light. Avoid low sun, glare on water and glass.'),
+      h('li', {}, '🐢 Walk slowly, phone at chest height, 1–2 m (3–6 ft) from walls. Overlap each pass.'),
+      h('li', {}, '🔁 Finish where you started (close the loop) so the corners line up.'),
+      h('li', {}, '📏 Include something you can measure: a door (6\' 8"), a tape on the ground, a paver row. You will tap its two ends to set the scale.'),
+      h('li', {}, '🏠 Rooms: one room per scan works best. Yard: scan the area, not the sky.')),
+    h('h4', {}, '3 · Export'),
+    h('ul', { class: 'help' },
+      h('li', {}, 'Share / Export as ', h('b', {}, 'GLB'), ' (best), ', h('b', {}, 'USDZ'), ', OBJ or RoomPlan JSON. Save to Files, then import below.'),
+      h('li', {}, 'After import we ask you to check the floor is level and the size is right.')),
+    fileBtn('btn primary', '', ['📥 Import the scan file'], fs => importScan(fs[0]))), [{ label: 'Close' }], { wide: true });
 }
 let progressEl: HTMLElement | null = null;
 function progress(title: string) { progressEl = h('p', { class: 'prog' }, 'Starting…'); modal(title, h('div', {}, h('div', { class: 'spinner' }), progressEl, h('p', { class: 'muted' }, 'Runs on this device. Free — no upload, no subscription.')), []); return (s: string) => { if (progressEl) progressEl.textContent = s; }; }
