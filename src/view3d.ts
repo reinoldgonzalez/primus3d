@@ -18,7 +18,7 @@ export class View3D {
   controls: OrbitControls; labels: CSS2DRenderer;
   model = new THREE.Group(); scanHolder = new THREE.Group(); scanObj: THREE.Object3D | null = null; scanKey = ''; marks = new THREE.Group();
   mode: Mode3D = 'orbit'; lowWalls = false; tool: Tool3D = 'select'; active = false; showCeilings = false; showDims = true; cutScan = false;
-  private ray = new THREE.Raycaster(); private needsBuild = true; private pendA: THREE.Vector3 | null = null;
+  private ray = new THREE.Raycaster(); needsBuild = true; private pendA: THREE.Vector3 | null = null;
   // walk state
   private yaw = 0; private pitch = 0; private keys = new Set<string>(); private joy = { x: 0, y: 0 }; private lastT = 0;
   private drag: any = null;
@@ -34,11 +34,11 @@ export class View3D {
     this.controls = new OrbitControls(this.camera, this.renderer.domElement); this.controls.enableDamping = true; this.controls.maxPolarAngle = Math.PI * 0.495;
     this.controls.target.set(0, 0, 0);
     this.scene.background = new THREE.Color('#dfe7ee');
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x8d8a80, 1.6));
-    const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(10, 20, 8); this.scene.add(sun);
+    this.hemi = new THREE.HemisphereLight(0xffffff, 0x8d8a80, 1.6); this.scene.add(this.hemi);
+    const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(10, 20, 8); this.scene.add(sun, sun.target); this.sun = sun;
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: '#cfd6c4', roughness: 1 }));
-    ground.rotation.x = -Math.PI / 2; ground.position.y = -0.005; ground.name = 'ground'; this.scene.add(ground);
-    const grid = new THREE.GridHelper(200, 200 / 0.3048 | 0, 0xb7bfae, 0xc5ccbb); (grid.material as any).opacity = 0.35; (grid.material as any).transparent = true; grid.position.y = -0.003; this.scene.add(grid);
+    ground.rotation.x = -Math.PI / 2; ground.position.y = -0.005; ground.name = 'ground'; this.scene.add(ground); this.ground = ground;
+    const grid = new THREE.GridHelper(200, 200 / 0.3048 | 0, 0xb7bfae, 0xc5ccbb); (grid.material as any).opacity = 0.35; (grid.material as any).transparent = true; grid.position.y = -0.003; this.scene.add(grid); this.grid = grid;
     this.scene.add(this.model, this.scanHolder, this.marks);
     store.on(w => { if (w !== 'select') this.needsBuild = true; else this.highlight(); });
     new ResizeObserver(() => this.resize()).observe(host);
@@ -52,7 +52,8 @@ export class View3D {
   setActive(a: boolean) { this.active = a; if (a) { this.resize(); this.needsBuild = true; } }
 
   // ------------- build model -------------
-  aerial: THREE.Group | null = null; aerialKey = '';
+  aerial: THREE.Group | null = null; aerialKey = ''; hemi!: THREE.HemisphereLight; sun!: THREE.DirectionalLight; ground!: THREE.Mesh; grid!: THREE.GridHelper;
+  onBuilt: (() => void) | null = null; onTick: ((dt: number) => void) | null = null;
   /** The aerial photo (or traced image) as the 3D ground, under the house; follows Hide/Show and the "on the 3D ground" switch. */
   syncAerial() {
     const bg = store.p.background; const show = !!bg && bg.visible && bg.in3d !== false;
@@ -75,7 +76,7 @@ export class View3D {
       if (r.pts.length < 3) continue; const outl = roomOutline(r); const shape = new THREE.Shape(outl.map(p => new THREE.Vector2(p.x, -p.y)));
       const g = new THREE.ShapeGeometry(shape); g.rotateX(-Math.PI / 2);
       const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: FLOORS[r.floor]?.color || '#ccc', roughness: 0.8, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1 }));
-      m.position.y = 0.002; m.userData = { kind: 'room', id: r.id }; this.model.add(m);
+      m.position.y = 0.002; m.userData = { kind: 'room', id: r.id, floor: r.floor }; this.model.add(m);
       if (r.curb) { const pts = outl.map(p => new THREE.Vector3(p.x, 0.06, p.y)); pts.push(pts[0].clone()); const tube = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0), Math.max(16, pts.length * 3), 0.07, 6, false), new THREE.MeshStandardMaterial({ color: '#cfc9bd', roughness: 0.95 })); tube.userData = { kind: 'room', id: r.id }; this.model.add(tube); }
       if (!r.outdoor && r.showCeiling && (this.showCeilings || this.mode === 'walk')) { const c = new THREE.Mesh(g.clone(), new THREE.MeshStandardMaterial({ color: '#fbfaf6', side: THREE.DoubleSide })); c.position.y = r.ceilingHeight; c.userData = { kind: 'room', id: r.id }; this.model.add(c); }
       if (this.showDims) { const c = polyCentroid(outl); this.model.add(lbl(`${r.name}<br><small>${fmtArea(polyArea(outl))}</small>`, c.x, 0.05, c.y, 'room')); }
@@ -96,7 +97,7 @@ export class View3D {
       for (const q of [a, b]) { const s = new THREE.Mesh(new THREE.SphereGeometry(0.03), new THREE.MeshBasicMaterial({ color: '#7048e8', depthTest: false })); s.position.copy(q); s.renderOrder = 10; this.model.add(s); }
       const mid = a.clone().add(b).multiplyScalar(0.5); this.model.add(lbl(fmtLen(a.distanceTo(b)), mid.x, mid.y + 0.1, mid.z, 'meas'));
     }
-    this.highlight(); this.syncScan();
+    this.highlight(); this.syncScan(); this.onBuilt?.();
   }
   highlight() {
     const s = store.sel;
@@ -193,6 +194,7 @@ export class View3D {
       this.camera.position.x += (fx * f + -fz * s) * sp; this.camera.position.z += (fz * f + fx * s) * sp; this.camera.position.y = 1.65;
       this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
     } else this.controls.update();
+    this.onTick?.(dt);
     this.renderer.render(this.scene, this.camera); this.labels.render(this.scene, this.camera);
   }
 

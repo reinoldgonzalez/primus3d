@@ -5,7 +5,7 @@ import { View3D } from './view3d';
 import { PhotoView, PHOTO_MATS, PHOTO_SPRITES } from './photo';
 import { fmtLen, fmtArea, parseLen, setUnits, getUnits, fmtAngle, FT, IN } from './units';
 import { saveProject, listProjects, loadProject, deleteProject, lastProjectId, exportProjectJSON, importProjectJSON, requestPersist } from './storage';
-import { blueprintToImageBlob, scanFormat, loadScanObject, parseRoomPlanJSON, detectArchFromScene, applyArch, pdfPageScores, blobToCanvas, type PdfText } from './importers';
+import { blueprintToImageBlob, scanFormat, loadScanObject, parseRoomPlanJSON, detectArchFromScene, applyArch, pdfPageScores, blobToCanvas, pdfThumbs, type PdfText } from './importers';
 import { isPhotoOfPaper, warpQuad, Quad } from './perspective';
 import { warmOcr, analyze, cropPage, prepare, cropToDrawing, readAreaTable, footprintPx, deskew, lineDensity, looksLikePlan, Detection, type OcrWord } from './autoconvert';
 import { geocodeExact, leeStreetLines, frontFromStreets, setbackIssues, lotFrame, leeStreet, SETBACK_DEFAULTS, leeFlood, leeParcel, leeParcelByStrap, leeStrapByAddress, aerialImage, leeBuildings, AERIALS, toLocal, setbacks, edgeName, lotArea } from './site';
@@ -23,6 +23,7 @@ let view: View = 'plan'; let split = false;
 
 // ---------- DOM ----------
 const app = $('#app');
+let presenter: import('./present').Presenter | null = null;
 const plan = new PlanView($('#plan') as HTMLCanvasElement, {
   askDistance: async (m) => { const s = await prompt('Set real length', `You marked ${fmtLen(m)} on the image. What is the real length?`, '', 'Examples: 12\' 6"  ·  12 6  ·  150"  ·  3.5m'); if (s == null) return null; const v = parseLen(s); if (!v) { toast('Could not read that length'); return null; } return v; },
   onDraftChange: () => { updateHint(); updateDraftBar(); },
@@ -38,6 +39,7 @@ photo.onChange = () => renderDock();
 
 // ---------- views ----------
 function setView(v: View) {
+  if ((v === 'plan' || v === 'photo') && presenter?.on && !split) { presenter.disable(); document.getElementById('presbar')?.remove(); }
   view = v; app.dataset.view = v; app.classList.toggle('split', split && (v === 'plan' || v === '3d'));
   document.querySelectorAll('#views button[data-v]').forEach(b => b.classList.toggle('on', (b as HTMLElement).dataset.v === v));
   const show3d = v === '3d' || v === 'walk' || (split && v === 'plan');
@@ -77,6 +79,7 @@ function renderDock() {
     { id: 'top', icon: '⬇️', label: 'Top view', act: () => topView() },
     { id: 'reset', icon: '🎯', label: 'Reset view', act: () => v3.fitView() },
     { id: 'cut', icon: '✂️', label: 'Low walls', on: v3.lowWalls, act: () => { v3.lowWalls = !v3.lowWalls; store.emit('change'); renderDock(); } },
+    { id: 'present', icon: '✨', label: 'Present', on: !!presenter?.on, act: () => togglePresent() },
     { id: 'ceil', icon: '🏠', label: 'Ceilings', on: v3.showCeilings, act: () => { v3.showCeilings = !v3.showCeilings; store.emit('change'); renderDock(); } },
   ];
   else if (view === 'walk') btns = [
@@ -114,6 +117,16 @@ function aerialPanel() {
     sl, h('div', { class: 'aprow' }, cb('On the 3D ground', () => store.p.background?.in3d !== false, v => { if (store.p.background) store.p.background.in3d = v; }), cb('In the PDF', () => store.p.background?.inPdf !== false, v => { if (store.p.background) store.p.background.inPdf = v; })),
     h('small', { class: 'muted' }, (bg.name || '') + yr + ' · your traced lines always stay'));
   $('#stage').append(el); renderDock();
+}
+/** Customer view: real sky, shadows, textures, pool water, day → night. */
+async function togglePresent(force?: boolean) {
+  const want = force ?? !presenter?.on; document.getElementById('presbar')?.remove();
+  if (!want) { presenter?.disable(); renderDock(); return; }
+  if (!presenter) { const { Presenter } = await import('./present'); presenter = new Presenter(v3); }
+  await presenter.enable(); renderDock();
+  const sl = h('input', { type: 'range', min: '0', max: '100', value: String(Math.round(presenter.time * 100)), 'aria-label': 'Time of day' }) as HTMLInputElement;
+  sl.addEventListener('input', () => presenter!.setTime(+sl.value / 100));
+  $('#stage').append(h('div', { id: 'presbar' }, h('span', {}, '☀️'), sl, h('span', {}, '🌙'), h('button', { class: 'btn', 'aria-label': 'Close presentation', onclick: () => togglePresent(false) }, '✕')));
 }
 function setTool(t: Tool) { if (view !== 'plan') setView('plan'); if (t !== 'select' && store.sel) store.select(null); if (t !== 'room') plan.roomPreset = null; plan.eraser = false; plan.fenceKind = null; plan.setTool(t); renderDock(); updateHint(); }
 
@@ -838,7 +851,7 @@ function renderReviewBar() {
       h('button', { class: 'btn primary', onclick: () => finishReview() }, '✓ Looks right'),
       h('button', { class: 'btn', onclick: () => pickDimUI() }, '📏 Scale'),
       lastUpload ? h('button', { class: 'btn', onclick: () => { const f = lastUpload!; store.undo(); review = null; renderReviewBar(); autoConvert(f, 0, true); } }, '✂️ Crop') : null,
-      review.pages > 1 && lastPdf ? h('button', { class: 'btn', onclick: async () => { const s = await prompt('Use another page', `This PDF has ${review!.pages} pages. Page number:`, String(review!.page)); const n = parseInt(s || ''); if (n) { store.undo(); review = null; renderReviewBar(); autoConvert(lastPdf!, n); } } }, `📄 Page ${review.page}/${review.pages}`) : null,
+      review.pages > 1 && lastPdf ? h('button', { class: 'btn', onclick: async () => { const n = await pickPdfPage(lastPdf!, review!.page); if (n && n !== review!.page) { store.undo(); review = null; renderReviewBar(); autoConvert(lastPdf!, n); } } }, `📄 Page ${review.page}/${review.pages}`) : null,
       h('button', { class: 'btn', onclick: () => { store.undo(); review = null; renderReviewBar(); toast('Conversion removed'); } }, '↺ Undo')));
 }
 function finishReview() {
@@ -869,6 +882,11 @@ function scaleFromDim(m: number, px: number, label: string) { if (px) setMpp(m /
 function setMpp(newMpp: number, label: string) {
   if (!review) return; const f = newMpp / review.det.mpp; if (!isFinite(f) || f <= 0) return;
   rescaleAll(f); review.det.mpp = newMpp; review.needScale = false; review.scaleWall = false; review.det.scaleFrom = 'ocr'; review.det.scaleNote = `set from ${label}`; review.det.askDim = null; renderReviewBar(); toast('Scale set — everything resized.');
+}
+async function pickPdfPage(f: File, cur: number): Promise<number | null> {
+  toast('Loading pages…', 1500); const th = await pdfThumbs(f).catch(() => [] as string[]); if (!th.length) { const s = await prompt('Use another page', 'Page number:', String(cur)); return parseInt(s || '') || null; }
+  let pick = 0; const grid = h('div', { class: 'pgrid' }, ...th.map((u, i) => h('button', { class: 'pthumb' + (i + 1 === cur ? ' on' : ''), onclick: () => { pick = i + 1; closeModal('ok'); } }, h('img', { src: u, alt: `Page ${i + 1}` }), h('span', {}, `Page ${i + 1}${i + 1 === cur ? ' (now)' : ''}`))));
+  await modal('Which page is the floor plan?', grid, [{ label: 'Cancel', value: null }], { wide: true }); return pick || null;
 }
 async function pickDimUI() {
   const d = review?.det; const cands = (d?.cands || []).filter(c => c.px > 0).slice(0, 12); if (!d) return;

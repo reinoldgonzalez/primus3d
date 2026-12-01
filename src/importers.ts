@@ -213,3 +213,13 @@ export function weld(walls: Wall[], tol: number) {
     for (const q of cl) { q.x = x; q.y = y; used.add(q); }
   }
 }
+
+/** Small pictures of each PDF page (for picking the floor-plan page). */
+export async function pdfThumbs(file: File, maxPages = 20, size = 220): Promise<string[]> {
+  const pdfjs: any = await import('pdfjs-dist'); pdfjs.GlobalWorkerOptions.workerSrc = (await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default;
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise; const out: string[] = [];
+  for (let i = 1; i <= Math.min(doc.numPages, maxPages); i++) { const pg = await doc.getPage(i); const vp0 = pg.getViewport({ scale: 1 }); const vp = pg.getViewport({ scale: size / Math.max(vp0.width, vp0.height) });
+    const cv = document.createElement('canvas'); cv.width = Math.floor(vp.width); cv.height = Math.floor(vp.height); const c = cv.getContext('2d')!; c.fillStyle = '#fff'; c.fillRect(0, 0, cv.width, cv.height);
+    await pg.render({ canvasContext: c, viewport: vp, canvas: cv }).promise; out.push(cv.toDataURL('image/jpeg', 0.7)); }
+  return out;
+}
