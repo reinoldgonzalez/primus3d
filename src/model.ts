@@ -24,11 +24,11 @@ export interface Project {
 }
 export interface TakeoffCfg { palletSf: number; baseIn: number; sandIn: number; baseTonsPerYd: number; slabIn: number; mulchIn: number; rockIn: number; soilIn: number; sodWaste: number; paverWaste: number }
 export const TCFG_DEFAULTS: TakeoffCfg = { palletSf: 450, baseIn: 4, sandIn: 1, baseTonsPerYd: 1.4, slabIn: 4, mulchIn: 3, rockIn: 2, soilIn: 4, sodWaste: 5, paverWaste: 5 };
-export interface ProposalOption { name: string; desc: string; factor: number; price?: number | null }
+export interface ProposalOption { name: string; desc: string; factor: number; price?: number | null; skin?: Record<string, string> }
 export const DEFAULT_OPTIONS: ProposalOption[] = [
   { name: 'Good', desc: 'Standard materials, as drawn.', factor: 1 },
-  { name: 'Better', desc: 'Upgraded materials and finishes.', factor: 1.15 },
-  { name: 'Best', desc: 'Premium materials, extended warranty.', factor: 1.3 },
+  { name: 'Better', desc: 'Upgraded materials and finishes.', factor: 1.15, skin: { concrete: 'pavers', stamped: 'pavers', carpet: 'lvp' } },
+  { name: 'Best', desc: 'Premium materials, extended warranty.', factor: 1.3, skin: { concrete: 'travertine', pavers: 'travertine', stamped: 'travertine', carpet: 'wood', lvp: 'wood', tile: 'marble' } },
 ];
 export type SelKind = 'wall' | 'opening' | 'room' | 'object' | 'measure' | 'background' | 'scan' | 'joint';
 export interface Selection { kind: SelKind; id: string; pt?: Pt }
@@ -188,7 +188,11 @@ export function roomOutline(r: Room): Pt[] {
 }
 
 /** The project without the items hidden in the Objects list (drawing, 3D, tapping). Same object when nothing is hidden. */
+let viewSkin: Record<string, string> | null = null;
+/** Show the design in another option's materials (Good / Better / Best) without changing it. */
+export function setViewSkin(s: Record<string, string> | null) { viewSkin = s && Object.keys(s).length ? s : null; }
 export function visibleProject(P: Project): Project {
+  if (viewSkin) { const sk = viewSkin; viewSkin = null; const Q = visibleProject(P); viewSkin = sk; return { ...Q, rooms: Q.rooms.map(r => sk[r.floor] ? { ...r, floor: sk[r.floor] } : r) }; }
   if (!P.walls.some(w => w.hidden) && !P.openings.some(o => o.hidden) && !P.rooms.some(r => r.hidden) && !P.objects.some(o => o.hidden)) return P;
   const walls = P.walls.filter(w => !w.hidden); const ids = new Set(walls.map(w => w.id));
   return { ...P, walls, openings: P.openings.filter(o => !o.hidden && ids.has(o.wallId)), rooms: P.rooms.filter(r => !r.hidden), objects: P.objects.filter(o => !o.hidden) };

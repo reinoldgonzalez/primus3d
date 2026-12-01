@@ -12,7 +12,9 @@
     "heic2any": "^0.0.4",
     "jspdf": "^4.2.1",
     "onnxruntime-web": "^1.31.1",
+    "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^6.5.438",
+    "signature_pad": "^5.1.8",
     "tesseract.js": "^7.0.0",
     "three": "^0.187.0"
   },

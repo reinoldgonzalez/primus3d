@@ -1,5 +1,5 @@
 import './style.css';
-import { store, newProject, uid, Pt, Wall, Room, Obj, Project, dist, wallLen, wallAngle, wallDir, polyArea, polyPerimeter, roomOutline, FLOORS, findSel, migrate, ScanRef } from './model';
+import { store, setViewSkin, DEFAULT_OPTIONS, newProject, uid, Pt, Wall, Room, Obj, Project, dist, wallLen, wallAngle, wallDir, polyArea, polyPerimeter, roomOutline, FLOORS, findSel, migrate, ScanRef } from './model';
 import { PlanView, Tool, findEnclosure } from './plan';
 import { View3D } from './view3d';
 import { PhotoView, PHOTO_MATS, PHOTO_SPRITES } from './photo';
@@ -10,7 +10,7 @@ import { isPhotoOfPaper, warpQuad, Quad } from './perspective';
 import { warmOcr, analyze, cropPage, prepare, cropToDrawing, readAreaTable, footprintPx, deskew, lineDensity, looksLikePlan, Detection, type OcrWord } from './autoconvert';
 import { geocodeExact, leeStreetLines, frontFromStreets, setbackIssues, lotFrame, leeStreet, SETBACK_DEFAULTS, leeFlood, leeParcel, leeParcelByStrap, leeStrapByAddress, aerialImage, leeBuildings, AERIALS, toLocal, setbacks, edgeName, lotArea } from './site';
 import { shareUrl, decodeProject, getBiz, setBiz } from './share';
-import { exportPNG, exportPDF, shareOrDownload, renderPlanCanvas, exportPermitPDF } from './export';
+import { exportPNG, exportPDF, shareOrDownload, renderPlanCanvas, exportPermitPDF, download } from './export';
 import { exportDXF } from './dxf';
 import { CATALOG, CATEGORIES, OPENINGS, CAT_BY_KEY, PAINTS, FINISHES } from './catalog';
 import { takeoff, money, cfg, options, optionPrice, priceLists, savePriceList } from './takeoff';
@@ -122,12 +122,12 @@ function aerialPanel() {
 /** Customer view: real sky, shadows, textures, pool water, day → night. */
 async function togglePresent(force?: boolean) {
   const want = force ?? !presenter?.on; document.getElementById('presbar')?.remove();
-  if (!want) { presenter?.disable(); renderDock(); return; }
+  if (!want) { presenter?.disable(); setViewSkin(null); tierPick = -1; v3.needsBuild = true; plan.redraw(); renderDock(); return; }
   if (!presenter) { const { Presenter } = await import('./present'); presenter = new Presenter(v3); }
   await presenter.enable(); renderDock();
   const sl = h('input', { type: 'range', min: '0', max: '100', value: String(Math.round(presenter.time * 100)), 'aria-label': 'Time of day' }) as HTMLInputElement;
   sl.addEventListener('input', () => presenter!.setTime(+sl.value / 100));
-  $('#stage').append(h('div', { id: 'presbar' }, h('span', {}, '☀️'), sl, h('span', {}, '🌙'), h('button', { class: 'btn', 'aria-label': 'Close presentation', onclick: () => togglePresent(false) }, '✕')));
+  $('#stage').append(h('div', { id: 'presbar' }, h('span', {}, '☀️'), sl, h('span', {}, '🌙'), tierChips(store.p), h('button', { class: 'btn', 'aria-label': 'Close presentation', onclick: () => togglePresent(false) }, '✕')));
 }
 /** Augmented reality: real size (walk around it in the yard) or tabletop size. */
 async function arMenu() {
@@ -1075,19 +1075,41 @@ async function shareLink() {
 async function startViewer(code: string) {
   const p: any = await decodeProject(code); store.load(migrate(p)); store.readOnly = true; document.body.classList.add('viewer');
   const B = p.biz || getBiz(); ($('#pname') as HTMLElement).textContent = `${p.name || 'Design'} — ${B.name || 'Primus'}`;
-  const bar = h('div', { id: 'viewerbar' }, h('span', {}, 'View only · '), h('button', { class: 'btn primary', onclick: () => approveModal(p, B) }, '✅ See price & approve'));
+  const bar = h('div', { id: 'viewerbar' }, tierChips(p), h('button', { class: 'btn primary', onclick: () => approveModal(p, B) }, '✅ See price & approve'));
   $('#stage').append(bar); fitDirty = true; setView('3d'); renderTotals();
 }
+let tierPick = -1;
+/** Good / Better / Best chips: tap one to see the design in its materials (3D and plan), with its price. */
+function tierChips(p: any) {
+  const opts = options(p); const t = takeoff(); const wrap = h('div', { class: 'tiers' });
+  const draw = () => { wrap.innerHTML = ''; opts.forEach((o, i) => wrap.append(h('button', { class: 'chip' + (i === tierPick ? ' on' : ''), onclick: () => { tierPick = i; setViewSkin(o.skin || DEFAULT_OPTIONS.find(d => d.name === o.name)?.skin || null); v3.needsBuild = true; plan.redraw(); draw(); toast(`${o.name}: ${o.desc}`, 2500); } }, `${o.name}${t.total ? ' ' + money(optionPrice(o, t.total)) : ''}`))); };
+  draw(); return wrap;
+}
 function approveModal(p: any, B: any) {
-  const t = takeoff(); const opts = options(p); let pick = opts[Math.min(1, opts.length - 1)];
+  const t = takeoff(); const opts = options(p); let pick = opts[tierPick >= 0 ? tierPick : Math.min(1, opts.length - 1)];
   const nameI = h('input', { class: 'inp', placeholder: 'Your name' }) as HTMLInputElement;
   const rows = h('div', { class: 'menu' }, ...opts.map(o => { const b = h('button', { class: 'mi' + (o === pick ? ' on' : ''), onclick: () => { pick = o; rows.querySelectorAll('.mi').forEach(x => { x.classList.remove('on'); const r = x.querySelector('.mii'); if (r) r.textContent = '○'; }); b.classList.add('on'); b.querySelector('.mii')!.textContent = '●'; } }, h('span', { class: 'mii' }, o === pick ? '●' : '○'), h('span', {}, h('b', {}, `${o.name} — ${t.total ? money(optionPrice(o, t.total)) : 'price on request'}`), h('br'), h('small', {}, o.desc))); return b; }));
   const agree = h('input', { type: 'checkbox' }) as HTMLInputElement;
   const msg = () => `I approve the ${pick.name} option${t.total ? ' (' + money(optionPrice(pick, t.total)) + ')' : ''} for "${p.name}"${p.address ? ' at ' + p.address : ''}.\nSigned: ${nameI.value.trim()} — ${new Date().toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}`;
   const go = (kind: 'mail' | 'sms') => { if (nameI.value.trim().length < 3) { toast('Type your full name to sign'); nameI.focus(); return; } if (!agree.checked) { toast('Tick “I approve” to sign'); return; } const body = encodeURIComponent(msg()); const href = kind === 'mail' ? `mailto:${B.email || ''}?subject=${encodeURIComponent('Approved: ' + p.name)}&body=${body}` : `sms:${B.phone || ''}${/iPhone|iPad|Mac/.test(navigator.userAgent) ? '&' : '?'}body=${body}`; location.href = href; toast('Send the message to finish approving. Thank you!', 6000); };
-  modal(`${p.name || 'Your design'}`, h('div', {}, h('p', {}, `From ${B.name || 'Primus'}${B.phone ? ' · ' + B.phone : ''}`), rows, h('label', { class: 'field' }, h('span', {}, 'Type your full name to sign'), nameI), h('label', { class: 'row agree' }, agree, h('span', {}, ' I approve this design and price. My typed name is my signature.')),
-    h('div', { class: 'row wrap' }, B.email ? h('button', { class: 'btn primary', onclick: () => go('mail') }, '✉️ Approve by email') : null, h('button', { class: B.email ? 'btn' : 'btn primary', onclick: () => go('sms') }, '💬 Approve by text')),
-    h('p', { class: 'muted' }, 'Approving opens a text or email to your contractor with your choice, typed name and the date and time — you press Send. Nothing is stored on a server and no payment is taken here.')), [{ label: 'Close' }], { wide: true });
+  const sigCv = h('canvas', { class: 'sigpad', 'aria-label': 'Signature' }) as HTMLCanvasElement; let pad: any = null;
+  const sigWrap = h('div', { class: 'sigwrap' }, sigCv, h('button', { class: 'btn', onclick: () => pad?.clear() }, 'Clear'));
+  setTimeout(async () => { const { makePad } = await import('./esign'); pad = await makePad(sigCv); }, 150);
+  const CONSENT = 'By signing I agree to sign electronically and that my electronic signature is the legal equivalent of my handwritten signature (U.S. E-SIGN Act, Florida Uniform Electronic Transaction Act). I approve this design and the option and price shown. I may ask the contractor for a paper copy at any time.';
+  const signAndSend = async () => {
+    if (nameI.value.trim().length < 3) { toast('Type your full name'); nameI.focus(); return; } if (!agree.checked) { toast('Tick “I approve” to sign'); return; } if (!pad || pad.isEmpty()) { toast('Sign in the box with your finger'); return; }
+    toast('Making your signed PDF…', 3000);
+    try { const { signPdf } = await import('./esign'); const shot = v3.renderer.domElement.toDataURL('image/png'); const prop = await exportPDF(null, true, shot);
+      const price = t.total ? money(optionPrice(pick, t.total)) : ''; const r = await signPdf(prop, { name: nameI.value.trim(), option: pick.name, price, project: p.name || 'Design', address: p.address, contractor: [B.name, B.phone, B.email].filter(Boolean).join(' · '), consentText: CONSENT, signaturePng: pad.toDataURL('image/png'), designJson: JSON.stringify({ ...p, biz: undefined }) });
+      const fname = `${(p.name || 'design').replace(/[^\w-]+/g, '-')}-signed.pdf`; const file = new File([r.blob], fname, { type: 'application/pdf' }); const nav: any = navigator;
+      if (nav.canShare?.({ files: [file] })) { try { await nav.share({ files: [file], title: 'Signed: ' + (p.name || 'design'), text: `Signed by ${nameI.value.trim()} — ${pick.name}${price ? ' ' + price : ''}. Fingerprint ${r.docHash.slice(0, 16)}` }); toast('Sent — thank you!', 5000); return; } catch { /* cancelled: fall back to download */ } }
+      download(r.blob, fname); toast(`Signed PDF saved. Send it to ${B.name || 'your contractor'}${B.email ? ' at ' + B.email : B.phone ? ' at ' + B.phone : ''}.`, 8000);
+    } catch (e: any) { console.error(e); toast('Could not sign: ' + (e.message || e), 6000); }
+  };
+  modal(`${p.name || 'Your design'}`, h('div', {}, h('p', {}, `From ${B.name || 'Primus'}${B.phone ? ' · ' + B.phone : ''}`), rows, h('label', { class: 'field' }, h('span', {}, 'Type your full name to sign'), nameI), h('label', { class: 'row agree' }, agree, h('span', {}, ' I approve this design and price, and agree to sign electronically.')),
+    h('label', { class: 'field' }, h('span', {}, 'Sign with your finger'), sigWrap),
+    h('div', { class: 'row wrap' }, h('button', { class: 'btn primary', onclick: () => signAndSend() }, '✍️ Sign & send PDF'), B.email ? h('button', { class: 'btn', onclick: () => go('mail') }, '✉️ Approve by email') : null, h('button', { class: 'btn', onclick: () => go('sms') }, '💬 Approve by text')),
+    h('p', { class: 'muted' }, '✍️ Sign & send makes a signed PDF (your signature, name, date/time and a tamper fingerprint) and opens Share so you can send it to your contractor. Or approve by text/email. Nothing is stored on a server and no payment is taken here.')), [{ label: 'Close' }], { wide: true });
 }
 
 // ---------- business info, display ----------
