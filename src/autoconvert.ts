@@ -1,4 +1,4 @@
-import { ppReady, ppRead, type PPRead } from './ppocr';
+import { ppReady, ppRead, PP_FILES, type PPRead } from './ppocr';
 /**
  * Blueprint auto-convert (free, runs fully in the browser, no cloud vision API).
  * Classic computer vision written in plain TypeScript (same steps as an OpenCV pipeline, without the 8 MB download):
@@ -514,6 +514,12 @@ export async function analyze(img: CanvasImageSource & { width: number; height: 
   for (const L of lines) for (const end of ['a', 'b'] as const) { // the other way round (perpendicular wall end meets this line)
     for (const P of lines) { if (P.o === L.o) continue; for (const pe of ['a', 'b'] as const) if (Math.abs(P[pe] - L.c) < 0.5 && Math.abs(P.c - L[end]) <= L.t / 2 + P.t / 2 + 4 + lw) L[end] = P.c; }
   }
+  // 6a) windows drawn inside a solid wall as thin white glazing lines (dark-white-dark-white-dark across the wall)
+  for (const L of lines) { if (L.t < 5) continue; const ht = Math.floor(L.t / 2) + 1; let run = -1;
+    const stripes = (q: number) => { let n = 0, prev = 0; for (let e = -ht; e <= ht; e++) { const v = L.o === 'h' ? at(q, L.c + e) : at(L.c + e, q); if (v && !prev) n++; prev = v; } return n; };
+    for (let q = Math.ceil(L.a); q <= L.b + 1; q++) { const win = q <= L.b && stripes(q) >= 3 && !L.ops.some(o => q >= o.a - 1 && q <= o.b + 1);
+      if (win) { if (run < 0) run = q; } else if (run >= 0) { if (q - run >= Math.max(Lmin * 0.8, px(18 * IN))) L.ops.push({ a: run, b: q - 1, kind: 'window', style: 'single-hung' }); run = -1; } }
+    L.ops.sort((a2, b2) => a2.a - b2.a); }
   // 6b) clutter: strokes inside text labels, and small pieces that touch no wall network (furniture, symbols, stairs, title text)
   { const tb = words.filter(w => w.conf > 45 && w.text.length >= 2 && /[A-Za-z0-9]/.test(w.text)).map(w => { const hh = w.y1 - w.y0; return { x0: w.x0 - hh * 0.25, y0: w.y0 - hh * 0.25, x1: w.x1 + hh * 0.25, y1: w.y1 + hh * 0.25, hh }; });
     const inText = (L: Line) => { const len = L.b - L.a; if (len <= 0) return true; let cov = 0;
@@ -695,4 +701,5 @@ export async function readAreaTable(page: HTMLCanvasElement, skip: { x: number; 
 }
 
 /** Download the text reader once (≈15 MB) so plan reading works offline later. */
-export async function warmOcr() { const base = new URL(((import.meta as any).env?.BASE_URL || '/') + 'tesseract/', location.href).href; for (const f of ['worker.min.js', 'tesseract-core-simd-lstm.wasm.js', 'tesseract-core-lstm.wasm.js', 'lang/eng.traineddata.gz']) { try { await fetch(base + f); } catch { return false; } } return true; }
+export async function warmOcr(): Promise<boolean> { const root = new URL(((import.meta as any).env?.BASE_URL || '/'), location.href).href; const files = ['tesseract/worker.min.js', 'tesseract/tesseract-core-simd-lstm.wasm.js', 'tesseract/tesseract-core-lstm.wasm.js', 'tesseract/tesseract-core-relaxedsimd-lstm.wasm.js', 'tesseract/lang/eng.traineddata.gz', ...PP_FILES];
+  try { const cache = await caches.open('ocr-local'); for (const f of files) { const r = await fetch(root + f, { cache: 'reload' }); if (!r.ok) return false; await cache.put(root + f, r); } await ppReady(); return true; } catch (e) { console.warn('warm OCR failed', e); return false; } }

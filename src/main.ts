@@ -329,7 +329,7 @@ async function openMenu() {
   const list = h('div', { class: 'menu' },
     I('🆕', 'New project', () => startWizard(true)), I('📂', 'My projects', () => projectsList()), I('🧬', 'Save a copy (design option B)', () => saveVariant()),
     F('⬆️', 'Upload plan or photos (auto-convert to 3D)', 'image/*,application/pdf,.pdf,video/*,.glb,.gltf,.obj,.ply,.stl,.usdz,.json,.heic', fs => uploadFiles(fs), true),
-    I('📍', 'Start from address (lot lines + aerial)', () => startFromAddress()), I('📐', 'Lot lines & setbacks', () => lotPanel()), I('📶', 'Make plan reading work offline (15 MB, once)', async () => { toast('Downloading the text reader…', 4000); const ok = await warmOcr(); if (ok) localStorage.setItem('p3d-ocr-warm', '1'); toast(ok ? 'Done — plan text reading now works without internet.' : 'Download failed — try again on Wi-Fi.', 5000); }),
+    I('📍', 'Start from address (lot lines + aerial)', () => startFromAddress()), I('📐', 'Lot lines & setbacks', () => lotPanel()), I('📶', 'Make plan reading work offline (~33 MB, once)', async () => { toast('Downloading the text reader…', 4000); const ok = await warmOcr(); if (ok) localStorage.setItem('p3d-ocr-warm', '1'); toast(ok ? 'Done — plan text reading now works without internet.' : 'Download failed — try again on Wi-Fi.', 5000); }),
     F('🗺️', 'Trace a blueprint / aerial by hand (no auto-convert)', 'image/*,application/pdf,.pdf,.heic', fs => importBlueprint(fs[0])),
     I('📱', 'Scan with iPhone / iPad LiDAR (free apps)', () => lidarHelp()), F('🧊', 'Import 3D scan file (GLB, OBJ, PLY, USDZ, RoomPlan)', '', fs => importScan(fs[0])),
     I('🏊', 'Add pool + deck + cage + equipment pad', () => poolPreset()), I('🧰', 'Templates', () => templatesMenu()),
@@ -697,9 +697,9 @@ function applyDetection(det: Detection, blob: Blob, w: number, hh: number, name:
     if (!p.name || p.name === 'Untitled project') p.name = name.replace(/\.[^.]+$/, '');
     // wide openings: on the garage = garage (roll-up) door; other exterior walls = sliding glass door; inside = cased opening
     const garages = p.rooms.slice(nR0).filter(r => /garage/i.test(r.name));
-    const nearGarage = (w: Wall) => garages.some(r => { const xs = r.pts.map(q => q.x), ys = r.pts.map(q => q.y); const mx = (w.a.x + w.b.x) / 2, my = (w.a.y + w.b.y) / 2, e = 0.6; return mx > Math.min(...xs) - e && mx < Math.max(...xs) + e && my > Math.min(...ys) - e && my < Math.max(...ys) + e; });
+    const nearGarage = (w: Wall, t?: number) => garages.some(r => { const xs = r.pts.map(q => q.x), ys = r.pts.map(q => q.y); const L0 = wallLen(w) || 1, f = t == null ? 0.5 : t / L0; const mx = w.a.x + (w.b.x - w.a.x) * f, my = w.a.y + (w.b.y - w.a.y) * f, e = 0.6; return mx > Math.min(...xs) - e && mx < Math.max(...xs) + e && my > Math.min(...ys) - e && my < Math.max(...ys) + e; });
     for (const o of p.openings) { const wi = walls.findIndex(w => w.id === o.wallId); if (wi < 0 || o.kind !== 'door' || o.width < 6.6 * FT) continue; const ext = !!(det.walls[wi] as any)?.ext; const w = walls[wi];
-      if (o.width >= 7.5 * FT && (nearGarage(w) || (ext && !garages.length && o.width >= 14 * FT))) { o.style = 'garage'; o.height = 7 * FT; }
+      if (o.width >= 7.5 * FT && (nearGarage(w, o.t) || (ext && !garages.length && o.width >= 14 * FT))) { o.style = 'garage'; o.height = 7 * FT; }
       else if (ext) { o.kind = 'slider'; o.style = 'slider'; o.height = Math.max(p.defaults.doorH, 80 * IN); }
       else { o.kind = 'opening'; o.style = 'opening'; } }
     p.walls.slice(nW0).forEach(w => ids.walls.add(w.id)); p.rooms.slice(nR0).forEach(r => ids.rooms.add(r.id));
@@ -987,7 +987,7 @@ async function boot() {
   if (!store.p.walls.length && !store.p.rooms.length && !store.p.objects.length && !localStorage.getItem('p3d-welcomed')) { localStorage.setItem('p3d-welcomed', '1'); startWizard(false); }
 }
 // testing hook
-(window as any).__p3d = { review: () => review, upload: uploadFiles, poolPreset, setbackIssues, store, plan, v3, photo, addRect, setView, takeoff, setbacks, shareUrl, permit: async () => shareOrDownload(await exportPermitPDF(), fileBase() + '-permit.pdf') };
+(window as any).__p3d = { review: () => review, warmOcr, upload: uploadFiles, poolPreset, setbackIssues, store, plan, v3, photo, addRect, setView, takeoff, setbacks, shareUrl, permit: async () => shareOrDownload(await exportPermitPDF(), fileBase() + '-permit.pdf') };
 boot();
 window.addEventListener('beforeunload', () => { if (store.dirty && !store.readOnly) saveNow(); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && store.dirty && !store.readOnly) saveNow(); });
