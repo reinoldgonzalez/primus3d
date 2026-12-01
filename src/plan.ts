@@ -1,5 +1,6 @@
 import { roomOutline } from './model';
 import { drawSite } from './site';
+import { placeLabel, labelsReset } from './labels';
 import { store, visibleProject, Pt, Wall, Opening, Obj, Project, uid, dist, wallLen, wallDir, pointOnWall, projectOnSeg, polyArea, polyCentroid, pointInPoly, objCorners, wallOpenings, FLOORS, OBJECT_PRESETS, Selection, OpeningKind } from './model';
 import { fmtLen, fmtArea, getUnits, FT, IN } from './units';
 import { OPENING_BY_KEY } from './catalog';
@@ -400,8 +401,10 @@ export class PlanView {
 
 function dot(c: CanvasRenderingContext2D, p: Pt, r: number, col: string) { c.fillStyle = col; c.beginPath(); c.arc(p.x, p.y, r, 0, Math.PI * 2); c.fill(); }
 export function label(c: CanvasRenderingContext2D, x: number, y: number, text: string, col = '#222', size = 12, rot = 0, bg = 'rgba(255,255,255,0.88)') {
-  c.save(); c.translate(x, y); c.rotate(rot); c.font = `600 ${size}px system-ui, -apple-system, Segoe UI, Roboto, sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle';
-  const w = c.measureText(text).width + 8; if (bg) { c.fillStyle = bg; c.fillRect(-w / 2, -size * 0.75, w, size * 1.5); }
+  c.save(); c.font = `600 ${size}px system-ui, -apple-system, Segoe UI, Roboto, sans-serif`;
+  const w = c.measureText(text).width + 8, hh = size * 1.5; ({ x, y } = placeLabel(c, x, y, w, hh, rot));
+  c.translate(x, y); c.rotate(rot); c.textAlign = 'center'; c.textBaseline = 'middle';
+  if (bg) { c.fillStyle = bg; c.fillRect(-w / 2, -size * 0.75, w, hh); }
   c.fillStyle = col; c.fillText(text, 0, 0); c.restore();
 }
 function niceStep(m: number) { const units = getUnits() === 'metric' ? [0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 50] : [1, 2, 5, 10, 20, 25, 50, 100].map(f => f * FT); for (const u of units) if (u >= m) return u; return units[units.length - 1]; }
@@ -414,7 +417,7 @@ function drawScaleBar(c: CanvasRenderingContext2D, v: ViewXf, w: number, h: numb
 export interface DrawOpts { review?: boolean; grid: boolean; dims: boolean; sel: Selection | null; underlay?: Underlay | null; redraw?: () => void; handles?: boolean; print?: boolean; bg?: boolean }
 
 /** Shared plan renderer (screen + export). */
-export function drawPlan(c: CanvasRenderingContext2D, P0: Project, v: ViewXf, W: number, H: number, o: DrawOpts) {
+export function drawPlan(c: CanvasRenderingContext2D, P0: Project, v: ViewXf, W: number, H: number, o: DrawOpts) { labelsReset();
   const P = visibleProject(P0);
   const px = 1 / v.scale;
   const toS = (p: Pt) => ({ x: (p.x - v.cx) * v.scale + W / 2, y: (p.y - v.cy) * v.scale + H / 2 });

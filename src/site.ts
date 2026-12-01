@@ -1,4 +1,5 @@
 /** Lot lines, setbacks and "start from address" (free sources only, no API keys). */
+import { placeLabel } from './labels';
 import { Project, Pt, dist, roomOutline, objCorners } from './model';
 import { fmtLen } from './units';
 
@@ -177,12 +178,12 @@ export function drawSite(c: CanvasRenderingContext2D, P: Project, px: number, di
   c.font = `600 ${11 * px}px system-ui, sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle';
   for (let i = 0; i < L.length; i++) { const a = L[i], b = L[(i + 1) % L.length]; const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; const len = dist(a, b); if (len < MIN_EDGE || len / px < 90) continue; let nx = -(b.y - a.y) / len, ny = (b.x - a.x) / len; if (nx * (m.x - cx) + ny * (m.y - cy) < 0) { nx = -nx; ny = -ny; }
     const t = `${edgeName(P, i).toUpperCase()} ${fmtLen(len, { short: true })}`; const q = { x: m.x + nx * 14 * px, y: m.y + ny * 14 * px }; let ang = Math.atan2(b.y - a.y, b.x - a.x); if (ang > Math.PI / 2) ang -= Math.PI; if (ang < -Math.PI / 2) ang += Math.PI;
-    c.save(); c.translate(q.x, q.y); c.rotate(ang); c.fillStyle = print ? '#000' : '#2b8a3e'; c.fillText(t, 0, 0); c.restore(); }
+    { const r = placeLabel(c, q.x, q.y, c.measureText(t).width + 6 * px, 14 * px, ang); q.x = r.x; q.y = r.y; } c.save(); c.translate(q.x, q.y); c.rotate(ang); c.fillStyle = print ? '#000' : '#2b8a3e'; c.fillText(t, 0, 0); c.restore(); }
   if (dims) for (const s of setbacks(P)) {
     c.strokeStyle = print ? '#000' : s.bad ? '#e03131' : '#e8590c'; c.fillStyle = c.strokeStyle; c.lineWidth = 1.2 * px; c.setLineDash([5 * px, 3 * px]); c.beginPath(); c.moveTo(s.from.x, s.from.y); c.lineTo(s.to.x, s.to.y); c.stroke(); c.setLineDash([]);
     for (const p of [s.from, s.to]) { c.beginPath(); c.arc(p.x, p.y, 2.5 * px, 0, 7); c.fill(); }
     const m = { x: (s.from.x + s.to.x) / 2, y: (s.from.y + s.to.y) / 2 }; const t = `${s.bad ? '! ' : ''}${fmtLen(Math.max(0, s.d), { short: true })}${s.bad && s.need ? ' (min ' + fmtLen(s.need, { short: true }) + ')' : ''}`; c.font = `700 ${11 * px}px system-ui, sans-serif`; const w = c.measureText(t).width + 8 * px;
-    c.fillStyle = 'rgba(255,255,255,0.92)'; c.fillRect(m.x - w / 2, m.y - 8 * px, w, 16 * px); c.fillStyle = print ? '#000' : s.bad ? '#c92a2a' : '#d9480f'; c.fillText(t, m.x, m.y);
+    { const q = placeLabel(c, m.x, m.y, w, 16 * px); m.x = q.x; m.y = q.y; } c.fillStyle = 'rgba(255,255,255,0.92)'; c.fillRect(m.x - w / 2, m.y - 8 * px, w, 16 * px); c.fillStyle = print ? '#000' : s.bad ? '#c92a2a' : '#d9480f'; c.fillText(t, m.x, m.y);
   }
   c.restore();
 }
