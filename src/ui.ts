@@ -15,7 +15,9 @@ export function h(tag: string, attrs: Record<string, any> = {}, ...kids: (Node |
   return el;
 }
 let toastT: any;
-export function toast(msg: string, ms = 2600) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), ms); }
+/** On a computer (mouse) say click, not tap. */
+export function deskWords(t: string) { return document.body.classList.contains('desk') ? t.replace(/\bTap\b/g, 'Click').replace(/\btap\b/g, 'click').replace(/\btapping\b/g, 'clicking').replace(/Pinch to zoom, drag empty space to pan\./, 'Scroll to zoom, right-drag or hold Space to pan.').replace(/One finger: orbit · two fingers: zoom\/pan/, 'Drag: orbit · right-drag: pan · scroll: zoom').replace(/Left pad: walk · drag on screen: look around\. Keyboard: W A S D \+ mouse\./, 'W A S D: walk · drag: look around.').replace(/Drag with one finger to move it\./, 'Drag to move it.').replace(/Pinch to zoom\./, 'Scroll to zoom.') : t; }
+export function toast(msg: string, ms = 2600) { msg = deskWords(msg); const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), ms); }
 
 export function modal(title: string, body: HTMLElement | string, buttons: { label: string; primary?: boolean; danger?: boolean; value?: any }[] = [{ label: 'OK', primary: true, value: true }], opts: { wide?: boolean; onOpen?: (el: HTMLElement) => void } = {}): Promise<any> {
   return new Promise(res => {
@@ -28,6 +30,7 @@ export function modal(title: string, body: HTMLElement | string, buttons: { labe
     modalOpenedAt = performance.now();
     root.append(h('div', { class: 'mback', onclick: () => close(null) }), box);
 root.classList.add('open');
+    if (document.body.classList.contains('desk')) { const tw = document.createTreeWalker(box, NodeFilter.SHOW_TEXT); let n: Node | null; while ((n = tw.nextNode())) { const v = n.nodeValue || ''; const w = deskWords(v); if (w !== v) n.nodeValue = w; } }
     (root as any)._close = close; opts.onOpen?.(box);
   });
 }

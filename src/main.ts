@@ -15,7 +15,7 @@ import { exportDXF } from './dxf';
 import { CATALOG, CATEGORIES, OPENINGS, CAT_BY_KEY, PAINTS, FINISHES } from './catalog';
 import { takeoff, money, cfg, options, optionPrice, priceLists, savePriceList } from './takeoff';
 import { TEMPLATES } from './templates';
-import { $, h, toast, modal, prompt, closeModal, fileBtn } from './ui';
+import { $, h, toast, modal, prompt, closeModal, fileBtn, deskWords } from './ui';
 
 type View = 'plan' | '3d' | 'walk' | 'photo';
 let fitDirty = true; // re-frame the 3D camera next time 3D is shown (after load / convert / template)
@@ -55,6 +55,8 @@ document.querySelectorAll('#views button[data-v]').forEach(b => b.addEventListen
 $('#splitBtn').addEventListener('click', () => { split = !split; $('#splitBtn').classList.toggle('on', split); setView(view === 'walk' || view === 'photo' ? 'plan' : view); setTimeout(() => { plan.resize(); v3.resize(); }, 50); });
 
 // ---------- dock (tools) ----------
+/** Keyboard shortcut shown on the desktop toolbar and in tooltips (handled in the keydown listener). */
+const DOCK_KEYS: Record<string, string> = { select: 'V', sel3: 'V', psel: 'V', wall: 'W', room: 'R', measure: 'M', meas3: 'M', door: 'D', item: 'I', quick: 'Q', erase: 'E', layers: 'L', aer: 'A', reset: 'F' };
 interface DockBtn { id: string; icon: string; label: string; on?: boolean; act: () => void }
 function renderDock() {
   const d = $('#dock'); d.innerHTML = ''; let btns: DockBtn[] = [];
@@ -99,7 +101,7 @@ function renderDock() {
   ];
   for (const b of btns) {
     if (b.id === 'pnew') { d.append(fileBtn('tool', 'image/*', [h('span', { class: 'ti' }, b.icon), h('span', { class: 'tl' }, b.label)], fs => newPhotoDesign(fs[0]), { id: 'tool-pnew' })); continue; }
-    const el = h('button', { class: 'tool' + (b.on ? ' on' : ''), id: 'tool-' + b.id, onclick: b.act }, h('span', { class: 'ti' }, b.icon), h('span', { class: 'tl' }, b.label));
+    const key = DOCK_KEYS[b.id]; const el = h('button', { class: 'tool' + (b.on ? ' on' : ''), id: 'tool-' + b.id, onclick: b.act, title: key ? `${b.label} (${key})` : b.label }, h('span', { class: 'ti' }, b.icon), h('span', { class: 'tl' }, b.label), key ? h('kbd', {}, key) : null);
     if (b.id === 'pbefore') { const on = () => { photo.before = true; photo.draw(); }, off = () => { photo.before = false; photo.draw(); }; el.addEventListener('pointerdown', on); el.addEventListener('pointerup', off); el.addEventListener('pointerleave', off); el.addEventListener('pointercancel', off); }
     d.append(el);
   }
@@ -178,6 +180,7 @@ function updateHint() {
   else if (view === '3d') t = v3.tool === 'measure' ? 'Tap two points on the model or scan to measure.' : v3.tool === 'calScan' ? 'Tap two points on the scan whose real distance you know.' : v3.tool === 'floorScan' ? 'Tap a spot on the scan floor.' : 'One finger: orbit · two fingers: zoom/pan · tap to select, drag a selected item to move it.';
   else if (view === 'walk') t = 'Left pad: walk · drag on screen: look around. Keyboard: W A S D + mouse.';
   else t = photo.tool === 'area' ? 'Tap around the area to fill. Tap the first point or ✅ Done to finish.' : photo.tool === 'curb' ? 'Tap along the curb line, then ✅ Done.' : photo.tool === 'horizon' ? 'Drag to where the ground meets the horizon (sets perspective).' : photo.tool === 'sprite' ? 'Tap on the photo to place it.' : 'Tap an item to select · drag to move · pinch to resize. Hold 👁️ to see the before photo.';
+  t = deskWords(t);
   if (el.textContent !== t) { el.textContent = t; el.classList.remove('fade'); clearTimeout(hintT); hintT = setTimeout(() => el.classList.add('fade'), 9000); } el.style.display = t ? '' : 'none';
 }
 let hintT: any;
@@ -395,19 +398,47 @@ $('#menuBtn').addEventListener('click', () => openMenu());
 $('#shareBtn').addEventListener('click', () => shareMenu());
 $('#helpBtn').addEventListener('click', () => help());
 window.addEventListener('keydown', e => {
-  if ((e.target as any)?.closest?.('input,textarea,select')) return;
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? store.redo() : store.undo(); }
-  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); store.redo(); }
-  else if (e.key === 'Delete' || e.key === 'Backspace') { if (store.sel) deleteSel(); }
-  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveNow(); toast('Saved'); }
-  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') { e.preventDefault(); duplicate(); }
-  else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1 && !store.readOnly) {
-    const k = e.key.toLowerCase(); const views: Record<string, View> = { '1': 'plan', '2': '3d', '3': 'walk', '4': 'photo' };
-    if (views[k]) setView(views[k]); else if (k === 'v') setTool('select'); else if (k === 'w') setTool('wall'); else if (k === 'r') setTool('room'); else if (k === 'm') setTool('measure'); else if (k === 'd') openCatalog('Doors'); else if (k === 'i') openCatalog(); else if (k === 'q') quickRoom(); else if (k === '?') help(); else if (k === 'f') { plan.fit(); v3.fitView(); }
+  const typing = !!(e.target as any)?.closest?.('input,textarea,select,[contenteditable="true"]');
+  const mod = e.ctrlKey || e.metaKey; const k = e.key.toLowerCase(); const modalOpen = $('#modal').classList.contains('open');
+  if (e.key === 'Escape') { if (modalOpen) { closeModal(); return; } if (typing) { (e.target as HTMLElement).blur(); return; } escapeAll(); return; }
+  if (typing) return;
+  if (k === ' ' && view === 'plan' && !modalOpen) { if (!plan.spaceDown) { plan.spaceDown = true; plan.updateCursor(); } e.preventDefault(); return; }
+  if (modalOpen) return;
+  if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? store.redo() : store.undo(); }
+  else if (mod && k === 'y') { e.preventDefault(); store.redo(); }
+  else if (mod && k === 's') { e.preventDefault(); saveNow(); toast('Saved'); }
+  else if (mod && k === 'd') { e.preventDefault(); duplicate(); }
+  else if (mod && k === 'o') { e.preventDefault(); openMenu(); }
+  else if (mod && k === 'p') { e.preventDefault(); shareMenu(); }
+  else if (e.key === 'Delete' || e.key === 'Backspace') { if (store.sel && !store.readOnly) { e.preventDefault(); deleteSel(); } }
+  else if (!mod && !e.altKey && (e.key === '+' || e.key === '=' || e.key === '-' || e.key === '_')) { const f = e.key === '-' || e.key === '_' ? 1 / 1.25 : 1.25; if (view === 'plan') plan.zoomAt(plan.w / 2, plan.h / 2, f); else if (view === '3d') v3.dolly(f); }
+  else if (!mod && !e.altKey && e.key.length === 1 && !store.readOnly) {
+    const views: Record<string, View> = { '1': 'plan', '2': '3d', '3': 'walk', '4': 'photo' };
+    if (views[k]) setView(views[k]);
+    else if (view === 'plan' && k === 'v') setTool('select'); else if (view === 'plan' && k === 'w') setTool('wall'); else if (view === 'plan' && k === 'r') setTool('room'); else if (view === 'plan' && k === 'm') setTool('measure');
+    else if (view === 'plan' && k === 'e') document.getElementById('tool-erase')?.click(); else if (view === 'plan' && k === 'l') objectsList(); else if (view === 'plan' && k === 'a') document.getElementById('tool-aer')?.click();
+    else if (view === '3d' && k === 'v') document.getElementById('tool-sel3')?.click(); else if (view === '3d' && k === 'm') document.getElementById('tool-meas3')?.click();
+    else if (view === 'photo' && k === 'v') document.getElementById('tool-psel')?.click();
+    else if (k === 'd') openCatalog('Doors'); else if (k === 'i') openCatalog(); else if (k === 'q') quickRoom(); else if (k === '?' || k === '/') help(); else if (k === 'f') { plan.fit(); v3.fitView(); }
   }
   else if (e.key.startsWith('Arrow') && store.sel?.kind === 'object') { e.preventDefault(); const st = e.shiftKey ? FT : IN; const dx = e.key === 'ArrowLeft' ? -st : e.key === 'ArrowRight' ? st : 0, dy = e.key === 'ArrowUp' ? -st : e.key === 'ArrowDown' ? st : 0; const o = findSel(store.p, store.sel); store.mutate(() => { o.x += dx; o.y += dy; }); }
-  else if (e.key === 'Escape') { if (plan.tool === 'wall') plan.finishWall(); else if (plan.tool === 'room') plan.finishRoom(); else { setTool('select'); store.select(null); } }
+  else if (e.key === 'Enter' && view === 'plan') { if (plan.tool === 'wall' && plan.wallStart) plan.finishWall(); else if (plan.tool === 'room' && plan.roomPts.length) plan.finishRoom(); }
 });
+window.addEventListener('keyup', e => { if (e.key === ' ' && plan.spaceDown) { plan.spaceDown = false; plan.updateCursor(); } });
+window.addEventListener('blur', () => { if (plan.spaceDown) { plan.spaceDown = false; plan.updateCursor(); } });
+/** Esc: finish/cancel whatever is in progress, then clear tool and selection. */
+function escapeAll() {
+  if (presenter?.on && view === '3d') { /* leave Present with its own ✕ */ }
+  if (view === 'plan') {
+    if (plan.place) return;
+    if (plan.tool === 'wall' && plan.wallStart) { plan.finishWall(); return; }
+    if (plan.tool === 'room' && plan.roomPts.length) { plan.finishRoom(); return; }
+    document.getElementById('aerpanel')?.remove();
+    if (plan.tool !== 'select' || plan.eraser || plan.fenceKind) { setTool('select'); return; }
+    if (store.sel) store.select(null);
+  } else if (view === '3d') { if (v3.tool !== 'select') { v3.setTool('select'); renderDock(); updateHint(); } else if (store.sel) store.select(null); }
+  else if (view === 'photo') { if (photo.tool !== 'select') { photo.tool = 'select'; photo.draft = []; renderDock(); updateHint(); photo.draw(); } else { photo.selId = null; photo.draw(); renderDock(); } }
+}
 
 async function projectInfo() {
   const P = store.p; const f = (k: 'name' | 'client' | 'address' | 'notes', l: string, ta = false) => { const i = (ta ? h('textarea', { class: 'inp', rows: 3 }) : h('input', { class: 'inp' })) as HTMLInputElement; i.value = P[k] || ''; i.dataset.k = k; return h('label', { class: 'field' }, h('span', {}, l), i); };
@@ -432,6 +463,7 @@ async function openMenu() {
     I('📏', `Units: ${getUnits() === 'imperial' ? 'feet & inches' : 'metric'} (tap to switch)`, () => { const u = getUnits() === 'imperial' ? 'metric' : 'imperial'; setUnits(u); store.mutate(p => { p.units = u; }); }),
     I('🏢', 'Business info (proposals & customer links)', () => bizMenu()), I('☀️', 'Display: sunlight mode & text size', () => displayMenu()),
     I('⚙️', 'Default wall height & thickness', () => defaultsMenu()), I('💲', 'Takeoff, prices & options', () => openTakeoff()), I('❓', 'Help & tips', () => help()));
+  if (document.body.classList.contains('desk') && !standalone()) list.append(I('⬇️', 'Install as an app on this computer', () => installApp()));
   if (store.p.background) list.prepend(I('🖼️', 'Blueprint settings (scale, opacity, lock)', () => { store.select({ kind: 'background', id: 'bg' }); openSheet('props'); }));
   if (store.p.scan) list.prepend(I('🧊', 'Scan settings (scale, floor, walls)', () => { store.select({ kind: 'scan', id: 'scan' }); openSheet('props'); }));
   modal('Menu', list, []);
@@ -680,11 +712,22 @@ function help() {
   <li><b>Tap anything</b> to select it. Then: drag to move, ✏️ Edit to type exact sizes, 🗑️ to delete. ↶ Undo always works.</li>
   <li><b>🚪 Doors/windows</b>: pick one, tap a wall. <b>🛋️ Add item</b>: kitchen, bath, furniture, pool, cage, pavers, palms… then drag it.</li>
   <li><b>🔷 Floor / area</b>: rooms, patios, beds, driveways. Turn on <i>Curved edges</i> for beds and <i>Curbing</i> to count linear feet.</li>
-  <li><b>3D</b>: one finger turns, two fingers zoom/move. <b>Walk</b>: walk through at eye level.</li>
+  <li><b>3D</b>: one finger turns, two fingers zoom/move (mouse: drag turns, right-drag moves, scroll zooms). <b>Walk</b>: walk through at eye level.</li>
   <li><b>Photo</b>: design right on a picture of the customer's yard. Hold 👁️ for before/after.</li>
   <li><b>$ total</b> (bottom right): quantities are automatic; type your prices once to get an estimate and a <b>Proposal PDF</b>.</li>
   <li>Saves automatically on this device. Use ☰ → Save project file to back up or move to another device.</li></ol>
-  <p class="muted">Accuracy: the drawing is exactly what you type. Scans and blueprints are only as good as their scale — always check one known length.</p>`, [{ label: 'Got it', primary: true }], { wide: true });
+  <p class="muted">Accuracy: the drawing is exactly what you type. Scans and blueprints are only as good as their scale — always check one known length.</p>
+  <h4 class="deskonly">On a computer</h4>
+  <table class="keys deskonly">
+  <tr><td><kbd>Scroll</kbd></td><td>Zoom at the pointer</td><td><kbd>Right-drag</kbd> / <kbd>Middle-drag</kbd> / <kbd>Space</kbd>+drag</td><td>Pan (2D and 3D)</td></tr>
+  <tr><td><kbd>V</kbd> <kbd>W</kbd> <kbd>R</kbd> <kbd>M</kbd> <kbd>E</kbd></td><td>Select · Walls · Area · Measure · Eraser</td><td><kbd>D</kbd> <kbd>I</kbd> <kbd>Q</kbd> <kbd>L</kbd> <kbd>A</kbd></td><td>Door/window · Item · Quick room · Objects · Aerial</td></tr>
+  <tr><td><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd></td><td>2D · 3D · Walk · Photo</td><td><kbd>F</kbd> / <kbd>+</kbd> <kbd>−</kbd></td><td>Fit to screen / zoom</td></tr>
+  <tr><td><kbd>Delete</kbd></td><td>Delete the selected item</td><td><kbd>Esc</kbd></td><td>Finish or cancel the tool, then deselect</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd></td><td>Undo</td><td><kbd>Ctrl</kbd>+<kbd>Y</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd></td><td>Redo</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>S</kbd> / <kbd>D</kbd></td><td>Save / Duplicate</td><td><kbd>Ctrl</kbd>+<kbd>O</kbd> / <kbd>P</kbd></td><td>Menu / Share &amp; print</td></tr>
+  <tr><td><kbd>Arrows</kbd></td><td>Nudge an item 1″ (<kbd>Shift</kbd> = 1′)</td><td><kbd>Enter</kbd></td><td>Finish the wall or area you are drawing</td></tr>
+  </table>
+  <p class="muted deskonly">You can also drag a plan, PDF, photo or 3D scan from a folder straight onto the window.</p>`, [{ label: 'Got it', primary: true }], { wide: true });
 }
 
 // =====================================================================
@@ -1158,7 +1201,10 @@ async function bizMenu() {
   const r = await modal('Business info', body, [{ label: 'Cancel', value: null }, { label: 'Save', primary: true, value: 'ok' }]); if (r !== 'ok') return;
   const nb: any = { ...B }; body.querySelectorAll('[data-k]').forEach((i: any) => nb[i.dataset.k] = i.value); setBiz(nb); toast('Saved');
 }
-function applyDisplay() { const sun = localStorage.getItem('p3d-sun') === '1'; document.body.classList.toggle('sun', sun); document.documentElement.style.setProperty('--ts', localStorage.getItem('p3d-ts') || '1'); plan.redraw(); }
+/** Text/UI scale: the person's own setting × an automatic boost on big computer screens (1440p / 4K laptops). */
+function deskScale() { if (!document.body.classList.contains('desk')) return 1; const w = window.innerWidth; return w >= 2300 ? 1.3 : w >= 1700 ? 1.12 : 1; }
+function applyDisplay() { const sun = localStorage.getItem('p3d-sun') === '1'; document.body.classList.toggle('sun', sun); document.documentElement.style.setProperty('--ts', String(+(localStorage.getItem('p3d-ts') || '1') * deskScale())); plan.redraw(); }
+window.addEventListener('resize', () => { const k = String(+(localStorage.getItem('p3d-ts') || '1') * deskScale()); if (document.documentElement.style.getPropertyValue('--ts') !== k) applyDisplay(); });
 function displayMenu() {
   const sun = localStorage.getItem('p3d-sun') === '1'; const ts = localStorage.getItem('p3d-ts') || '1';
   modal('Display', h('div', {}, h('div', { class: 'row' }, toggle('☀️ Sunlight mode (high contrast)', sun, v => { localStorage.setItem('p3d-sun', v ? '1' : '0'); applyDisplay(); closeModal(); displayMenu(); })),
@@ -1177,6 +1223,25 @@ async function boot() {
   if (!store.p.walls.length && !store.p.rooms.length && !store.p.objects.length && !localStorage.getItem('p3d-welcomed')) { localStorage.setItem('p3d-welcomed', '1'); startWizard(false); }
 }
 // testing hook
+// ---------- computer (mouse + keyboard) ----------
+const deskMQ = window.matchMedia('(min-width: 900px) and (hover: hover) and (pointer: fine)');
+const applyDesk = () => { document.body.classList.toggle('desk', deskMQ.matches || new URLSearchParams(location.search).has('desk')); applyDisplay(); setTimeout(() => { plan.resize(); v3.resize(); }, 60); };
+applyDesk(); deskMQ.addEventListener?.('change', applyDesk);
+// drag & drop files anywhere on the window
+{ const dz = $('#dropzone'); let depth = 0; const hasFiles = (e: DragEvent) => !!e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files');
+  window.addEventListener('dragenter', e => { if (!hasFiles(e)) return; e.preventDefault(); depth++; dz.classList.add('on'); });
+  window.addEventListener('dragover', e => { if (!hasFiles(e)) return; e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'; });
+  window.addEventListener('dragleave', e => { if (!hasFiles(e)) return; depth = Math.max(0, depth - 1); if (!depth) dz.classList.remove('on'); });
+  window.addEventListener('drop', e => { if (!hasFiles(e)) return; e.preventDefault(); depth = 0; dz.classList.remove('on'); const fs = [...(e.dataTransfer?.files || [])]; if (!fs.length) return; if (store.readOnly) { toast('This is a view-only link'); return; } closeModal(); uploadFiles(fs); }); }
+// install as an app (Chrome / Edge on Windows, Mac, Linux, Android)
+let installEvt: any = null; const installBtn = $('#installBtn');
+const standalone = () => window.matchMedia('(display-mode: standalone)').matches || window.matchMedia('(display-mode: window-controls-overlay)').matches || (navigator as any).standalone === true;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; if (!standalone()) installBtn.hidden = false; });
+window.addEventListener('appinstalled', () => { installEvt = null; installBtn.hidden = true; toast('Installed — open Primus 3D from your Start menu or desktop'); });
+async function installApp() { if (!installEvt) { modal('Install Primus 3D', h('div', {}, h('p', {}, 'In Chrome or Edge: click the ', h('b', {}, 'install icon'), ' (a monitor with a down-arrow) at the right end of the address bar — or open the ⋯ menu → ', h('b', {}, 'Apps → Install Primus 3D'), ' (Edge) / ', h('b', {}, 'Cast, save and share → Install page as app'), ' (Chrome).'), h('p', { class: 'muted' }, 'It then opens in its own window from the Start menu, works offline for drawing, and keeps your projects on this computer.')), [{ label: 'Got it', primary: true }]); return; } const ev = installEvt; installEvt = null; installBtn.hidden = true; ev.prompt(); try { await ev.userChoice; } catch { /* ignore */ } }
+installBtn.addEventListener('click', installApp);
+(window as any).__installApp = installApp;
+
 (window as any).__p3d = { review: () => review, warmOcr, upload: uploadFiles, poolPreset, setbackIssues, store, plan, v3, photo, addRect, setView, takeoff, setbacks, shareUrl, permit: async () => shareOrDownload(await exportPermitPDF(), fileBase() + '-permit.pdf') };
 boot();
 window.addEventListener('beforeunload', () => { if (store.dirty && !store.readOnly) saveNow(); });

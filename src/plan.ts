@@ -43,6 +43,9 @@ export class PlanView {
   private pinch: { d: number; mid: { x: number; y: number }; scale: number; world: Pt } | null = null;
   private drag: null | { kind: string; start: Pt; last: Pt; data?: any; moved: boolean; screen: { x: number; y: number } } = null;
   private raf = 0; private visible = true;
+  /** desktop: hold Space to pan with the left mouse button */
+  spaceDown = false;
+  hover: Selection | null = null;
   lastDir = 0;
 
   constructor(public canvas: HTMLCanvasElement, public hooks: PlanHooks) {
@@ -53,7 +56,8 @@ export class PlanView {
     canvas.addEventListener('pointermove', e => this.onMove(e));
     canvas.addEventListener('pointerup', e => this.onUp(e));
     canvas.addEventListener('pointercancel', e => this.onUp(e, true));
-    canvas.addEventListener('wheel', e => { e.preventDefault(); const f = Math.exp(-e.deltaY * 0.0015); this.zoomAt(e.offsetX, e.offsetY, f); }, { passive: false });
+    canvas.addEventListener('wheel', e => { e.preventDefault(); const dy = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1); const f = Math.exp(-Math.max(-240, Math.min(240, dy)) * (e.ctrlKey ? 0.01 : 0.0015)); const r = canvas.getBoundingClientRect(); this.zoomAt(e.clientX - r.left, e.clientY - r.top, f); }, { passive: false });
+    canvas.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse' && !this.drag) { this.cursor = null; this.setHover(null); this.redraw(); } });
     canvas.addEventListener('dblclick', e => { if (this.tool === 'wall') this.finishWall(); if (this.tool === 'room') this.finishRoom(); e.preventDefault(); });
     canvas.addEventListener('contextmenu', e => e.preventDefault());
   }
@@ -70,9 +74,20 @@ export class PlanView {
     const before = this.toWorld(sx, sy); this.v.scale = Math.max(2, Math.min(2000, this.v.scale * f));
     const after = this.toWorld(sx, sy); this.v.cx += before.x - after.x; this.v.cy += before.y - after.y; this.redraw();
   }
+  setHover(h: Selection | null) { const a = this.hover, b = h; if (a?.kind === b?.kind && a?.id === b?.id) return; this.hover = h; this.updateCursor(); this.redraw(); }
+  /** Mouse cursor per tool / what is under the pointer. */
+  updateCursor() {
+    const t = this.tool; let c = 'default';
+    if (this.drag?.kind === 'pan' || (this.drag?.kind === 'pan-select' && this.drag.moved)) c = 'grabbing';
+    else if (this.spaceDown || t === 'pan') c = 'grab';
+    else if (this.eraser) c = this.hover ? 'pointer' : 'not-allowed';
+    else if (t === 'select') c = this.hover ? (store.sel && store.sel.id === this.hover.id ? 'move' : 'pointer') : 'default';
+    else c = 'crosshair';
+    this.canvas.style.cursor = c;
+  }
   setTool(t: Tool) {
     this.tool = t; this.wallStart = null; this.roomPts = []; this.measA = null; this.calA = this.calB = null; this.chainCount = 0;
-    this.canvas.style.cursor = t === 'select' || t === 'pan' ? 'default' : 'crosshair'; this.hooks.onDraftChange(); this.redraw();
+    this.updateCursor(); this.hooks.onDraftChange(); this.redraw();
   }
   fit(p = store.p) {
     const pts: Pt[] = [];
@@ -149,7 +164,7 @@ export class PlanView {
     }
     if (this.pointers.size > 2) return;
     const p = this.toWorld(s.x, s.y);
-    if (e.button === 1 || e.button === 2 || this.tool === 'pan') { this.drag = { kind: 'pan', start: p, last: p, moved: false, screen: s }; return; }
+    if (e.button === 1 || e.button === 2 || this.tool === 'pan' || (this.spaceDown && e.button === 0)) { this.drag = { kind: 'pan', start: p, last: p, moved: false, screen: s }; this.updateCursor(); return; }
     if (this.tool === 'select' && this.place) { this.drag = { kind: 'place', start: p, last: p, moved: false, screen: s }; return; }
     if (this.tool === 'select' && this.eraser) { const h = this.hit(p); if (h && h.kind !== 'background' && h.kind !== 'scan') this.onErase?.({ kind: h.kind === 'joint' ? 'wall' : h.kind, id: h.id }); else this.drag = { kind: 'pan', start: p, last: p, moved: false, screen: s }; return; }
     if (this.tool === 'select') {
@@ -189,11 +204,12 @@ export class PlanView {
     const p = this.toWorld(s.x, s.y);
     const d = this.drag;
     if (!d) { // hover preview (mouse)
+      if (e.pointerType === 'mouse') { if ((this.tool === 'select' && !this.place) && !this.spaceDown) { const h = this.hit(p); this.setHover(h && h.kind !== 'joint' && h.kind !== 'background' && h.kind !== 'scan' && !h.pt ? { kind: h.kind, id: h.id } : h && h.pt ? { kind: h.kind === 'joint' ? 'wall' : h.kind, id: h.id } : null); } else this.setHover(null); }
       if (this.tool !== 'select' && this.tool !== 'pan') { this.cursor = this.toolSnap(p); if (this.wallStart && this.cursor) this.lastDir = Math.atan2(this.cursor.y - this.wallStart.y, this.cursor.x - this.wallStart.x); this.hooks.onDraftChange(); this.redraw(); }
       return;
     }
     if (!d.moved && Math.hypot(s.x - d.screen.x, s.y - d.screen.y) < 6) return;
-    if (!d.moved) { d.moved = true; if (!['pan', 'pan-select', 'tap'].includes(d.kind)) store.begin(); }
+    if (!d.moved) { d.moved = true; if (!['pan', 'pan-select', 'tap'].includes(d.kind)) store.begin(); this.updateCursor(); }
     const P = store.p;
     switch (d.kind) {
       case 'pan': case 'pan-select': { this.v.cx -= (s.x - d.screen.x) / this.v.scale; this.v.cy -= (s.y - d.screen.y) / this.v.scale; d.screen = s; this.redraw(); return; }
@@ -256,7 +272,7 @@ export class PlanView {
     else if (e.pointerType === 'touch' && !this.pointers.has(e.pointerId)) return;
     this.pointers.delete(e.pointerId);
     if (this.pinch) { if (this.pointers.size < 2) { this.pinch = null; this.drag = null; } return; }
-    clearTimeout(this.lpTimer); const d = this.drag; this.drag = null; if (!d) return;
+    clearTimeout(this.lpTimer); const d = this.drag; this.drag = null; this.updateCursor(); if (!d) return;
     if (d.moved) { if (!['pan', 'pan-select', 'tap'].includes(d.kind)) store.end(); if (d.kind !== 'tap') return; }
     if (cancel) return;
     if (d.kind === 'pan-select' && !d.moved) { store.select(null); return; }
@@ -393,8 +409,18 @@ export class PlanView {
     }
     if (this.cursor && this.tool !== 'select' && this.tool !== 'pan') { c.strokeStyle = '#d9480f'; c.lineWidth = 1.5 * px; c.beginPath(); c.arc(this.cursor.x, this.cursor.y, 6 * px, 0, Math.PI * 2); c.stroke(); }
     c.restore();
+    if (this.hover && this.tool === 'select' && !this.drag) this.drawHover(c);
     // scale bar
     drawScaleBar(c, this.v, this.w, this.h);
+  }
+  private drawHover(c: CanvasRenderingContext2D) {
+    const hv = this.hover!; const P = visibleProject(store.p); const px = 1 / this.v.scale; const col = this.eraser ? '#e03131' : '#1c7ed6';
+    c.save(); this.applyXf(c); c.strokeStyle = col; c.fillStyle = col + '1f'; c.lineWidth = 3 * px; c.lineJoin = 'round'; c.lineCap = 'round';
+    if (hv.kind === 'wall') { const w = P.walls.find(w => w.id === hv.id); if (w) { c.globalAlpha = 0.45; c.lineWidth = w.thickness + 6 * px; c.beginPath(); c.moveTo(w.a.x, w.a.y); c.lineTo(w.b.x, w.b.y); c.stroke(); } }
+    else if (hv.kind === 'room') { const r = P.rooms.find(r => r.id === hv.id); if (r) { const o = roomOutline(r); c.beginPath(); o.forEach((q, i) => i ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y)); c.closePath(); c.fill(); c.stroke(); } }
+    else if (hv.kind === 'object') { const ob = P.objects.find(o => o.id === hv.id); if (ob) { c.beginPath(); objCorners(ob).forEach((q, i) => i ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y)); c.closePath(); c.fill(); c.stroke(); } }
+    else if (hv.kind === 'opening') { const o = P.openings.find(o => o.id === hv.id); const w = o && store.wall(o.wallId); if (o && w) { const a = pointOnWall(w, o.t - o.width / 2), b = pointOnWall(w, o.t + o.width / 2); c.globalAlpha = 0.5; c.lineWidth = w.thickness + 8 * px; c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y); c.stroke(); } }
+    c.restore();
   }
   applyXf(c: CanvasRenderingContext2D) { c.translate(this.w / 2, this.h / 2); c.scale(this.v.scale, this.v.scale); c.translate(-this.v.cx, -this.v.cy); }
 }

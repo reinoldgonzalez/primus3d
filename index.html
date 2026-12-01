@@ -63,9 +63,10 @@
     <button id="pname" class="pname">Untitled</button>
     <span id="saved" class="saved"></span>
     <div class="sp"></div>
-    <button id="undo" class="ib" aria-label="Undo" title="Undo">↶</button>
-    <button id="redo" class="ib" aria-label="Redo" title="Redo">↷</button>
-    <button id="helpBtn" class="ib" aria-label="Help">?</button>
+    <button id="undo" class="ib" aria-label="Undo" title="Undo (Ctrl+Z)">↶</button>
+    <button id="redo" class="ib" aria-label="Redo" title="Redo (Ctrl+Y)">↷</button>
+    <button id="installBtn" class="ib instb" aria-label="Install Primus 3D on this computer" title="Install Primus 3D as an app" hidden>⬇ <span>Install app</span></button>
+    <button id="helpBtn" class="ib" aria-label="Help &amp; shortcuts" title="Help &amp; keyboard shortcuts (?)">?</button>
     <button id="shareBtn" class="ib accent" aria-label="Share / export">⇪ <span class="hide-sm">Share</span></button>
   </header>
   <nav id="views">
@@ -85,6 +86,7 @@
   <footer id="dock"></footer>
   <section id="sheet" class="sheet"></section>
   <div id="modal"></div>
+  <div id="dropzone" aria-hidden="true"><div><b>Drop to open</b><span>Floor plan, survey, PDF, yard photo or 3D scan</span></div></div>
   <div id="toast"></div>
 </div>
 <script type="module" src="/src/main.ts"></script>

@@ -8,7 +8,8 @@ export default defineConfig({
     includeAssets: ['favicon-32.png', 'apple-touch-icon.png', 'pwa-192.png', 'pwa-512.png'],
     manifest: {
       name: 'Primus 3D', short_name: 'Primus 3D', description: 'Design rooms, homes and yards to exact size and show customers in 3D.', categories: ['productivity', 'business'], lang: 'en-US',
-      theme_color: '#1f2933', background_color: '#1f2933', display: 'standalone', orientation: 'any', start_url: './', scope: './',
+      theme_color: '#1f2933', background_color: '#1f2933', display: 'standalone', display_override: ['standalone', 'minimal-ui'], orientation: 'any', id: './', start_url: './', scope: './', launch_handler: { client_mode: 'focus-existing' },
+      screenshots: [{ src: 'screenshots/wide-plan.png', sizes: '1280x720', type: 'image/png', form_factor: 'wide', label: 'Draw the plan to exact size on a big screen' }, { src: 'screenshots/wide-3d.png', sizes: '1280x720', type: 'image/png', form_factor: 'wide', label: 'Walk customers through it in 3D' }, { src: 'screenshots/narrow-plan.png', sizes: '390x844', type: 'image/png', form_factor: 'narrow', label: 'Works on your phone too' }],
       icons: [{ src: 'pwa-192.png', sizes: '192x192', type: 'image/png' }, { src: 'pwa-512.png', sizes: '512x512', type: 'image/png' }, { src: 'pwa-512-maskable.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' }],
     },
     workbox: { globPatterns: ['**/*.{js,css,html,png,svg,mjs,woff2}'], globIgnores: ['splash/**', '**/heic2any*.js', 'tesseract/**', 'ort/**', 'ppocr/**', 'pbr/**', 'mv/**', '**/*.wasm'],

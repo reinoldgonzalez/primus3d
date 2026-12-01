@@ -31,7 +31,7 @@ export class View3D {
     host.appendChild(this.renderer.domElement); this.renderer.domElement.style.touchAction = 'none';
     this.labels = new CSS2DRenderer(); this.labels.domElement.className = 'labels3d'; host.appendChild(this.labels.domElement);
     this.camera = new THREE.PerspectiveCamera(55, 1, 0.05, 2000); this.camera.position.set(8, 9, 12);
-    this.controls = new OrbitControls(this.camera, this.renderer.domElement); this.controls.enableDamping = true; this.controls.maxPolarAngle = Math.PI * 0.495;
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement); this.controls.enableDamping = true; this.controls.zoomToCursor = true; this.controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN }; this.controls.zoomSpeed = 1.2; this.controls.screenSpacePanning = true; this.controls.maxPolarAngle = Math.PI * 0.495;
     this.controls.target.set(0, 0, 0);
     this.scene.background = new THREE.Color('#dfe7ee');
     this.hemi = new THREE.HemisphereLight(0xffffff, 0x8d8a80, 1.6); this.scene.add(this.hemi);
@@ -43,7 +43,8 @@ export class View3D {
     store.on(w => { if (w !== 'select') this.needsBuild = true; else this.highlight(); });
     new ResizeObserver(() => this.resize()).observe(host);
     const el = this.renderer.domElement;
-    el.addEventListener('pointerdown', e => this.onDown(e)); el.addEventListener('pointermove', e => this.onMove(e)); el.addEventListener('pointerup', e => this.onUp(e));
+    el.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse') el.style.cursor = e.button === 0 ? 'grabbing' : 'move'; this.onDown(e); }); el.addEventListener('pointerup', () => this.syncCursor()); el.addEventListener('pointerenter', () => this.syncCursor()); el.addEventListener('contextmenu', e => e.preventDefault());
+     el.addEventListener('pointermove', e => this.onMove(e)); el.addEventListener('pointerup', e => this.onUp(e));
     window.addEventListener('keydown', e => { if (this.active && this.mode === 'walk' && !(e.target as any)?.closest?.('input,textarea,select')) this.keys.add(e.key.toLowerCase()); });
     window.addEventListener('keyup', e => this.keys.delete(e.key.toLowerCase()));
     this.renderer.setAnimationLoop(t => this.loop(t));
@@ -165,7 +166,7 @@ export class View3D {
 
   // ------------- camera / modes -------------
   setMode(m: Mode3D) {
-    this.mode = m; this.needsBuild = true;
+    this.mode = m; this.needsBuild = true; this.syncCursor();
     if (m === 'walk') {
       this.controls.enabled = false; const t = this.controls.target; const c = this.modelCenter();
       this.camera.position.set(c.x, 1.65, c.z); this.yaw = Math.atan2(-(t.x - this.camera.position.x), -(t.z - this.camera.position.z)) || 0; this.pitch = 0; this.camera.fov = 70;
@@ -206,7 +207,7 @@ export class View3D {
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t: performance.now() });
     if (this.pointers.size > 1) { this.cancelDrag(); return; }
     if (this.mode === 'walk') { this.renderer.domElement.setPointerCapture(e.pointerId); return; }
-    if (this.tool === 'select' && store.sel && ['object', 'wall', 'opening'].includes(store.sel.kind)) {
+    if (e.button === 0 && this.tool === 'select' && store.sel && ['object', 'wall', 'opening'].includes(store.sel.kind)) {
       const hits = this.pick(e, [this.model]); const h = hits.find(h => h.object.userData?.kind);
       if (h && h.object.userData.id === store.sel.id) {
         this.controls.enabled = false; this.renderer.domElement.setPointerCapture(e.pointerId);
@@ -215,6 +216,10 @@ export class View3D {
       }
     }
   }
+  /** Mouse cursor: crosshair for measuring tools, open hand when orbiting. */
+  syncCursor() { const el = this.renderer.domElement; el.style.cursor = this.mode === 'walk' ? 'crosshair' : this.tool === 'select' ? 'grab' : 'crosshair'; }
+  /** Keyboard +/-: move the camera toward/away from the orbit target. */
+  dolly(f: number) { const t = this.controls.target; this.camera.position.sub(t).multiplyScalar(1 / f).add(t); this.controls.update(); }
   cancelDrag() { if (this.drag?.started) store.end(); this.drag = null; this.controls.enabled = this.mode === 'orbit'; }
   onMove(e: PointerEvent) {
     const pt = this.pointers.get(e.pointerId); if (!pt) return; const dx = e.clientX - pt.x, dy = e.clientY - pt.y; pt.x = e.clientX; pt.y = e.clientY;
@@ -262,7 +267,7 @@ export class View3D {
   }
   addMark(p: THREE.Vector3) { const s = new THREE.Mesh(new THREE.SphereGeometry(0.04), new THREE.MeshBasicMaterial({ color: '#e03131', depthTest: false })); s.renderOrder = 11; s.position.copy(p); this.marks.add(s); }
   clearMarks() { disposeGroup(this.marks); this.marks.clear(); this.pendA = null; }
-  setTool(t: Tool3D) { this.tool = t; this.clearMarks(); }
+  setTool(t: Tool3D) { this.tool = t; this.clearMarks(); this.syncCursor(); }
   screenshot(): string { this.renderer.render(this.scene, this.camera); return this.renderer.domElement.toDataURL('image/png'); }
 }
 
