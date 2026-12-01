@@ -79,6 +79,7 @@ function renderDock() {
     { id: 'top', icon: '⬇️', label: 'Top view', act: () => topView() },
     { id: 'reset', icon: '🎯', label: 'Reset view', act: () => v3.fitView() },
     { id: 'cut', icon: '✂️', label: 'Low walls', on: v3.lowWalls, act: () => { v3.lowWalls = !v3.lowWalls; store.emit('change'); renderDock(); } },
+    { id: 'ar', icon: '📱', label: 'AR in yard', act: () => arMenu() },
     { id: 'present', icon: '✨', label: 'Present', on: !!presenter?.on, act: () => togglePresent() },
     { id: 'ceil', icon: '🏠', label: 'Ceilings', on: v3.showCeilings, act: () => { v3.showCeilings = !v3.showCeilings; store.emit('change'); renderDock(); } },
   ];
@@ -127,6 +128,20 @@ async function togglePresent(force?: boolean) {
   const sl = h('input', { type: 'range', min: '0', max: '100', value: String(Math.round(presenter.time * 100)), 'aria-label': 'Time of day' }) as HTMLInputElement;
   sl.addEventListener('input', () => presenter!.setTime(+sl.value / 100));
   $('#stage').append(h('div', { id: 'presbar' }, h('span', {}, '☀️'), sl, h('span', {}, '🌙'), h('button', { class: 'btn', 'aria-label': 'Close presentation', onclick: () => togglePresent(false) }, '✕')));
+}
+/** Augmented reality: real size (walk around it in the yard) or tabletop size. */
+async function arMenu() {
+  const sz = await modal('See it in AR', h('div', {}, h('p', { class: 'muted' }, 'Opens the design in augmented reality with the phone camera. Real size: stand in the yard and walk through it. Tabletop: a small model on a table (1/4" = 1\'-0").')), [{ label: 'Tabletop', value: 1 / 48 }, { label: 'Real size', primary: true, value: 1 }]);
+  if (!sz) return; const ar = await import('./ar'); toast('Making the AR model…', 2500); v3.build(); const g = ar.arScene(v3.model, sz);
+  try {
+    if (ar.isIOS()) { const blob = await ar.toUSDZ(g); const url = URL.createObjectURL(blob);
+      const a = h('a', { rel: 'ar', href: url, class: 'btn primary arbtn' }, h('img', { alt: '', src: 'data:image/gif;base64,R0lGODlhAQABAAAAACw=', style: 'width:1px;height:1px' }), '📱 Open in AR');
+      modal('AR ready', h('div', {}, h('p', {}, 'Tap the button, then point the camera at the ground (or a table) and move the phone slowly.'), a, h('p', { class: 'muted' }, `Model: ${(blob.size / 1e6).toFixed(1)} MB, made on this phone.`)), [{ label: 'Close', value: null }]); return; }
+    const blob = await ar.toGLB(g); await ar.loadModelViewer(); const url = URL.createObjectURL(blob);
+    const mv = document.createElement('model-viewer') as any; mv.setAttribute('src', url); mv.setAttribute('ar', ''); mv.setAttribute('ar-modes', 'webxr scene-viewer quick-look'); mv.setAttribute('camera-controls', ''); mv.setAttribute('shadow-intensity', '1'); mv.setAttribute('ar-scale', 'fixed'); mv.style.cssText = 'width:100%;height:55vh;background:#eef2f5;border-radius:12px';
+    const btn = h('button', { slot: 'ar-button', class: 'btn primary arbtn' }, '📱 View in your space'); mv.appendChild(btn);
+    modal('AR', h('div', {}, mv, h('p', { class: 'muted' }, 'On Android phones with AR: tap “View in your space”. On a computer you can spin the model; open this on a phone for AR.')), [{ label: 'Close', value: null }], { wide: true });
+  } catch (e: any) { console.error(e); toast('Could not make the AR model: ' + (e.message || e), 6000); }
 }
 function setTool(t: Tool) { if (view !== 'plan') setView('plan'); if (t !== 'select' && store.sel) store.select(null); if (t !== 'room') plan.roomPreset = null; plan.eraser = false; plan.fenceKind = null; plan.setTool(t); renderDock(); updateHint(); }
 
