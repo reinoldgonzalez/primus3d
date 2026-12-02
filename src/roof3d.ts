@@ -40,7 +40,12 @@ export function buildRoof(P: Project, wallMat?: THREE.Material): THREE.Group | n
         for (const q of ny >= 0 ? V : [a, c, b]) pos.push(q.x, base + q.h, q.y); }
       if (f.wall) { pos.length = 0; const [a, b, m] = f.pts; pos.push(a.x, base, a.y, b.x, base, b.y, m.x, base + m.h, m.y); }
       const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.computeVertexNormals();
-      const mesh = new THREE.Mesh(geo, f.wall ? gm : rm); mesh.castShadow = true; mesh.receiveShadow = true; mesh.userData = { kind: 'roof' }; g.add(mesh); }
+      let mat: THREE.Material = f.wall ? gm : rm;
+      if (!f.wall) { // bake a little directional contrast per slope so the facets read in the flat editor lighting too
+        const n = new THREE.Vector3(); const pa = geo.getAttribute('position'); const A = new THREE.Vector3().fromBufferAttribute(pa, 0), B = new THREE.Vector3().fromBufferAttribute(pa, 1), C = new THREE.Vector3().fromBufferAttribute(pa, 2);
+        n.crossVectors(B.clone().sub(A), C.clone().sub(A)).normalize(); if (n.y < 0) n.negate(); const lit = Math.max(0, n.dot(new THREE.Vector3(0.75, 0.45, 0.5).normalize()));
+        const m2 = rm.clone(); m2.color = new THREE.Color(cfg.color).multiplyScalar(0.6 + 0.85 * lit); mat = m2; }
+      const mesh = new THREE.Mesh(geo, mat); mesh.castShadow = true; mesh.receiveShadow = true; mesh.userData = { kind: 'roof' }; g.add(mesh); }
     // fascia band along the eaves
     const fp: number[] = []; const fh = 0.18; for (let i = 0; i < eaves.length; i++) { const a = eaves[i], b = eaves[(i + 1) % eaves.length]; fp.push(a.x, base, a.y, b.x, base, b.y, b.x, base - fh, b.y, a.x, base, a.y, b.x, base - fh, b.y, a.x, base - fh, a.y); }
     const fg = new THREE.BufferGeometry(); fg.setAttribute('position', new THREE.Float32BufferAttribute(fp, 3)); fg.computeVertexNormals(); const fmesh = new THREE.Mesh(fg, fascia); fmesh.userData = { kind: 'roof' }; g.add(fmesh);
