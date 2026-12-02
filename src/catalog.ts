@@ -539,6 +539,11 @@ for (const c of CATALOG) if (!c.mset) {
   else if (c.key === 'shed') c.mset = 'shed'; else if (c.key === 'okitchen') { c.mset = 'stone'; c.shape = 'okitchen'; } else if (c.key === 'seawall') c.lotAlign = true;
 }
 
+// search synonyms: things people type that aren't in the item names
+X('printer', 'Furniture', 'Printer / copier stand', i(24), i(20), i(30), '#d9dbdd', 'box', '🖨️', { tags: 'printer copier office scanner fax' });
+X('printer-big', 'Furniture', 'Office copier (floor) 30"', i(30), i(26), i(40), '#c9ccd0', 'box', '🖨️', { tags: 'printer copier office' });
+for (const c of CATALOG) { if (c.cat === 'Lighting' || c.cat === 'Outdoor lighting') c.tags = ((c as any).tags || '') + ' light fixture lamp luminaire lighting'; if (c.key === 'l-bookcase') c.tags = ((c as any).tags || '') + ' bookshelf bookshelves shelf shelves library'; }
+
 export const CAT_BY_KEY: Record<string, CatItem> = Object.fromEntries(CATALOG.map(c => [c.key, c]));
 export const OPENING_BY_KEY: Record<string, OpeningItem> = Object.fromEntries(OPENINGS.map(c => [c.key, c]));
 export const CATEGORIES = [...CAT_GROUPS.Indoor, ...CAT_GROUPS.Outdoor];

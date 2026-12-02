@@ -12,11 +12,12 @@ import { blueprintToImageBlob, scanFormat, loadScanObject, parseRoomPlanJSON, de
 import { isPhotoOfPaper, warpQuad, Quad } from './perspective';
 import { warmOcr, analyze, cropPage, prepare, cropToDrawing, readAreaTable, footprintPx, deskew, lineDensity, looksLikePlan, Detection, type OcrWord } from './autoconvert';
 import { geocodeExact, leeStreetLines, frontFromStreets, setbackIssues, lotFrame, leeStreet, SETBACK_DEFAULTS, leeFlood, leeParcel, leeParcelByStrap, leeStrapByAddress, aerialImage, leeBuildings, AERIALS, toLocal, setbacks, edgeName, lotArea } from './site';
+import * as THREE from 'three';
 import { shareUrl, decodeProject, getBiz, setBiz, useLinkBiz } from './share';
 import { exportPNG, exportPDF, shareOrDownload, renderPlanCanvas, exportPermitPDF, download } from './export';
 import { exportDXF } from './dxf';
 import { CATALOG, CATEGORIES, OPENINGS, CAT_BY_KEY, PAINTS, FINISHES, MATS, HEADERS, HEADER_BY_KEY, autoHeader, CAT_GROUPS, groupOf, syncSizeName } from './catalog';
-import { takeoff, money, cfg, options, optionPrice, priceLists, savePriceList, priceBook, savePriceBook } from './takeoff';
+import { takeoff, money, money2, cfg, options, optionPrice, priceLists, savePriceList, priceBook, savePriceBook } from './takeoff';
 import { TEMPLATES } from './templates';
 import { $, h, toast, modal, prompt, closeModal, fileBtn, deskWords } from './ui';
 
@@ -136,6 +137,7 @@ async function togglePresent(force?: boolean) {
   const sl = h('input', { type: 'range', min: '0', max: '100', value: String(Math.round(presenter.time * 100)), 'aria-label': 'Time of day' }) as HTMLInputElement;
   sl.addEventListener('input', () => presenter!.setTime(+sl.value / 100));
   $('#stage').append(h('div', { id: 'presbar' }, h('span', {}, '☀️'), sl, h('span', {}, '🌙'), tierChips(store.p), h('button', { class: 'btn', 'aria-label': 'Close presentation', onclick: () => togglePresent(false) }, '✕')));
+  const pb = $('#presbar'); const fit = () => document.documentElement.style.setProperty('--presh', (pb.offsetHeight + 24) + 'px'); fit(); setTimeout(fit, 300); // keep the selection bar above the slider panel
 }
 /** Augmented reality: real size (walk around it in the yard) or tabletop size. */
 async function arMenu() {
@@ -434,7 +436,7 @@ async function openTakeoff() {
   const opts = options(P).map(o => ({ ...o })); const saveOpts = () => store.mutate(p => { p.options = opts; });
   const otbl = h('table', { class: 'tk' }, h('tr', {}, h('th', {}, 'Option'), h('th', {}, 'What is included'), h('th', {}, '× estimate'), h('th', {}, 'Fixed price'), h('th', {}, 'Price')));
   opts.forEach(o => { const nm = h('input', { class: 'inp sm', value: o.name }) as HTMLInputElement; nm.onchange = () => { o.name = nm.value; saveOpts(); }; const ds = h('input', { class: 'inp', value: o.desc }) as HTMLInputElement; ds.onchange = () => { o.desc = ds.value; saveOpts(); };
-    otbl.append(h('tr', {}, h('td', {}, nm), h('td', {}, ds), h('td', {}, num(o.factor, v => { o.factor = v || 1; P.options = opts; })), h('td', {}, num(o.price || '', v => { o.price = v || null; P.options = opts; }, 'auto')), h('td', { class: 'nw' }, money(optionPrice(o, t.total))))); });
+    otbl.append(h('tr', {}, h('td', {}, nm), h('td', {}, ds), h('td', {}, num(o.factor, v => { o.factor = v || 1; P.options = opts; })), h('td', {}, num(o.price || '', v => { o.price = v || null; P.options = opts; }, 'auto')), h('td', { class: 'nw' }, money2(optionPrice(o, t.total))))); });
   const body = h('div', {}, t.lines.length ? h('div', { class: 'tkwrap' }, tbl) : h('p', {}, 'Draw rooms, areas, walls or add items and the quantities show up here automatically.'),
     h('div', { class: 'row' }, h('label', { class: 'field' }, h('span', {}, 'Default markup % (new lines)'), num(P.markup || 0, v => { P.markup = v; })), h('div', { class: 'field' }, h('span', {}, 'Estimated total'), h('b', { class: 'big' }, money(t.total)), t.laborTotal ? h('small', { class: 'muted' }, `Materials ${money(t.matTotal)} · Labor ${money(t.laborTotal)}`) : null)),
     plRow, settings, h('h4', {}, 'Proposal options (good / better / best)'), h('div', { class: 'tkwrap' }, otbl),
@@ -658,7 +660,13 @@ function pickItem(key: string, isOpening: boolean) {
     if (!found) { const st = Math.max(FT, Math.min(fw, fd) / 2); for (let k = 1; k < 30 && !found; k++) for (const [ax, ay] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]) { const q = { x: p.x + ax * st * k, y: p.y + ay * st * k }; if (!busy(q)) { found = q; break; } } }
     if (found) p = found; }
   const g = IN; p = { x: Math.round(p.x / g) * g, y: Math.round(p.y / g) * g };
-  const o = plan.placeObject(key, p); autoDeck(o); renderDock(); openSheetLite(); afterAdd(o);
+  const o = plan.placeObject(key, p); autoDeck(o); revealItem(o); renderDock(); openSheetLite(); afterAdd(o);
+}
+/** After adding, make sure the item is on screen: pan/fit the plan, or recentre the 3D view, when it landed outside. */
+function revealItem(o: Obj) {
+  try { if (view === '3d') { const q = new THREE.Vector3(o.x, o.elev + o.h / 2, o.y).project(v3.camera); if (Math.abs(q.x) > 0.85 || Math.abs(q.y) > 0.8 || q.z > 1) { v3.fitView(); } return; }
+    if (view !== 'plan') return; const m = plan.toScreen({ x: o.x, y: o.y }), r = plan.toScreen({ x: o.x + o.w / 2, y: o.y + o.d / 2 }); const mx = Math.abs(r.x - m.x), my = Math.abs(r.y - m.y);
+    if (m.x - mx < 8 || m.y - my < 8 || m.x + mx > plan.w - 8 || m.y + my > plan.h - 150) plan.fit(); } catch { /* best effort */ }
 }
 const askSize = () => localStorage.getItem('p3d-asksize') === '1';
 function afterAdd(o: Obj) { if (!o) return; if (askSize()) sizeDialog(o, true); else toast(`${o.name} added · ${fmtLen(o.w, { short: true })} × ${fmtLen(o.d, { short: true })} × ${fmtLen(o.h, { short: true })} — tap 📏 Size to type exact dimensions, or drag the blue handles.`, 4500); }
@@ -1319,15 +1327,15 @@ let tierPick = -1;
 /** Good / Better / Best chips: tap one to see the design in its materials (3D and plan), with its price. */
 function tierChips(p: any) {
   const opts = options(p); const t = takeoff(); const wrap = h('div', { class: 'tiers' });
-  const draw = () => { wrap.innerHTML = ''; opts.forEach((o, i) => wrap.append(h('button', { class: 'chip' + (i === tierPick ? ' on' : ''), onclick: () => { tierPick = i; setViewSkin(o.skin || DEFAULT_OPTIONS.find(d => d.name === o.name)?.skin || null, Math.min(i, 2)); v3.needsBuild = true; plan.redraw(); draw(); toast(`${o.name}: ${o.desc}`, 2500); } }, `${o.name}${t.total ? ' ' + money(optionPrice(o, t.total)) : ''}`))); };
+  const draw = () => { wrap.innerHTML = ''; opts.forEach((o, i) => wrap.append(h('button', { class: 'chip' + (i === tierPick ? ' on' : ''), onclick: () => { tierPick = i; setViewSkin(o.skin || DEFAULT_OPTIONS.find(d => d.name === o.name)?.skin || null, Math.min(i, 2)); v3.needsBuild = true; plan.redraw(); draw(); toast(`${o.name}: ${o.desc}`, 2500); } }, `${o.name}${t.total ? ' ' + money2(optionPrice(o, t.total)) : ''}`))); };
   draw(); return wrap;
 }
 function approveModal(p: any, B: any) {
   const t = takeoff(); const opts = options(p); let pick = opts[tierPick >= 0 ? tierPick : Math.min(1, opts.length - 1)];
   const nameI = h('input', { class: 'inp', placeholder: 'Your name' }) as HTMLInputElement;
-  const rows = h('div', { class: 'menu' }, ...opts.map(o => { const b = h('button', { class: 'mi' + (o === pick ? ' on' : ''), onclick: () => { pick = o; rows.querySelectorAll('.mi').forEach(x => { x.classList.remove('on'); const r = x.querySelector('.mii'); if (r) r.textContent = '○'; }); b.classList.add('on'); b.querySelector('.mii')!.textContent = '●'; } }, h('span', { class: 'mii' }, o === pick ? '●' : '○'), h('span', {}, h('b', {}, `${o.name} — ${t.total ? money(optionPrice(o, t.total)) : 'price on request'}`), h('br'), h('small', {}, o.desc))); return b; }));
+  const rows = h('div', { class: 'menu' }, ...opts.map(o => { const b = h('button', { class: 'mi' + (o === pick ? ' on' : ''), onclick: () => { pick = o; rows.querySelectorAll('.mi').forEach(x => { x.classList.remove('on'); const r = x.querySelector('.mii'); if (r) r.textContent = '○'; }); b.classList.add('on'); b.querySelector('.mii')!.textContent = '●'; } }, h('span', { class: 'mii' }, o === pick ? '●' : '○'), h('span', {}, h('b', {}, `${o.name} — ${t.total ? money2(optionPrice(o, t.total)) : 'price on request'}`), h('br'), h('small', {}, o.desc))); return b; }));
   const agree = h('input', { type: 'checkbox' }) as HTMLInputElement;
-  const msg = () => `I approve the ${pick.name} option${t.total ? ' (' + money(optionPrice(pick, t.total)) + ')' : ''} for "${p.name}"${p.address ? ' at ' + p.address : ''}.\nSigned: ${nameI.value.trim()} — ${new Date().toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}`;
+  const msg = () => `I approve the ${pick.name} option${t.total ? ' (' + money2(optionPrice(pick, t.total)) + ')' : ''} for "${p.name}"${p.address ? ' at ' + p.address : ''}.\nSigned: ${nameI.value.trim()} — ${new Date().toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}`;
   const go = (kind: 'mail' | 'sms') => { if (nameI.value.trim().length < 3) { toast('Type your full name to sign'); nameI.focus(); return; } if (!agree.checked) { toast('Tick “I approve” to sign'); return; } const body = encodeURIComponent(msg()); const href = kind === 'mail' ? `mailto:${B.email || ''}?subject=${encodeURIComponent('Approved: ' + p.name)}&body=${body}` : `sms:${B.phone || ''}${/iPhone|iPad|Mac/.test(navigator.userAgent) ? '&' : '?'}body=${body}`; location.href = href; toast('Send the message to finish approving. Thank you!', 6000); };
   const sigCv = h('canvas', { class: 'sigpad', 'aria-label': 'Signature' }) as HTMLCanvasElement; let pad: any = null;
   const sigWrap = h('div', { class: 'sigwrap' }, sigCv, h('button', { class: 'btn', onclick: () => pad?.clear() }, 'Clear'));
@@ -1337,7 +1345,7 @@ function approveModal(p: any, B: any) {
     if (nameI.value.trim().length < 3) { toast('Type your full name'); nameI.focus(); return; } if (!agree.checked) { toast('Tick “I approve” to sign'); return; } if (!pad || pad.isEmpty()) { toast('Sign in the box with your finger'); return; }
     toast('Making your signed PDF…', 3000);
     try { const { signPdf } = await import('./esign'); const shot = v3.renderer.domElement.toDataURL('image/png'); const prop = await exportPDF(null, true, shot);
-      const price = t.total ? money(optionPrice(pick, t.total)) : ''; const r = await signPdf(prop, { name: nameI.value.trim(), option: pick.name, price, project: p.name || 'Design', address: p.address, contractor: [B.name, B.phone, B.email].filter(Boolean).join(' · '), consentText: CONSENT, signaturePng: pad.toDataURL('image/png'), designJson: JSON.stringify({ ...p, biz: undefined }) });
+      const price = t.total ? money2(optionPrice(pick, t.total)) : ''; const r = await signPdf(prop, { name: nameI.value.trim(), option: pick.name, price, project: p.name || 'Design', address: p.address, contractor: [B.name, B.phone, B.email].filter(Boolean).join(' · '), consentText: CONSENT, signaturePng: pad.toDataURL('image/png'), designJson: JSON.stringify({ ...p, biz: undefined }) });
       const fname = `${(p.name || 'design').replace(/[^\w-]+/g, '-')}-signed.pdf`; const file = new File([r.blob], fname, { type: 'application/pdf' }); const nav: any = navigator;
       if (nav.canShare?.({ files: [file] })) { try { await nav.share({ files: [file], title: 'Signed: ' + (p.name || 'design'), text: `Signed by ${nameI.value.trim()} — ${pick.name}${price ? ' ' + price : ''}. Fingerprint ${r.docHash.slice(0, 16)}` }); toast('Sent — thank you!', 5000); return; } catch { /* cancelled: fall back to download */ } }
       download(r.blob, fname); toast(`Signed PDF saved. Send it to ${B.name || 'your contractor'}${B.email ? ' at ' + B.email : B.phone ? ' at ' + B.phone : ''}.`, 8000);

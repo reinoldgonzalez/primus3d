@@ -104,6 +104,7 @@ label.btn { display: inline-flex; align-items: center; justify-content: center; 
 .rbtxt { display: flex; flex-direction: column; gap: 3px; font-size: calc(14px * var(--ts, 1)); } .rbtxt small { color: var(--mut); } .rbtxt .warn { color: #c92a2a; font-weight: 700; } .rbtxt .ok { color: #2b8a3e; font-weight: 600; }
 .rbbtns { display: flex; gap: 6px; flex-wrap: wrap; } .rbbtns .btn { flex: 1 1 auto; min-height: 48px; }
 #app:has(#reviewbar) #ctxbar { bottom: 150px; }
+#app:has(#presbar) #ctxbar { bottom: var(--presh, 140px); }
 #photoEmpty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: var(--bg); z-index: 3; padding: 20px; }
 .pe { text-align: center; max-width: 380px; } .pei { font-size: 54px; } .btn.big { min-height: 60px; font-size: calc(18px * var(--ts, 1)); padding: 0 22px; }
 .tkwrap { overflow-x: auto; } .tnote { font-size: calc(11px * var(--ts, 1)); color: var(--mut); } .nw { white-space: nowrap; } .tset { margin: 10px 0; } .tset summary { min-height: 44px; display: flex; align-items: center; font-weight: 700; cursor: pointer; }

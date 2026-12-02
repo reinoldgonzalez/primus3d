@@ -133,11 +133,13 @@ export class PlanView {
     if (sel) {
       if (sel.kind === 'wall' || sel.kind === 'joint') { const w = store.wall(sel.id); if (w) for (const q of [w.a, w.b]) if (dist(p, q) < tol * 1.6) return { kind: 'joint', id: w.id, pt: { ...q } }; }
       if (sel.kind === 'object') { const o = P.objects.find(o => o.id === sel.id); if (o) {
-        const rh = this.objRotHandle(o); if (dist(p, rh) < tol * 1.6) return { kind: 'object', id: o.id, pt: { x: -1, y: -1 } };
-        const c = objCorners(o)[2]; if (dist(p, c) < tol * 1.6) return { kind: 'object', id: o.id, pt: { x: -2, y: -2 } };
+        // bigger hit areas (fingers); the nearest handle wins when several overlap on a small item
+        const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches; const hr = (coarse ? 30 : 20) / this.v.scale;
         const L = (lx: number, ly: number) => ({ x: o.x + lx * Math.cos(o.rot) - ly * Math.sin(o.rot), y: o.y + lx * Math.sin(o.rot) + ly * Math.cos(o.rot) });
-        if (dist(p, L(o.w / 2, 0)) < tol * 1.6) return { kind: 'object', id: o.id, pt: { x: -3, y: -3 } };
-        if (dist(p, L(0, o.d / 2)) < tol * 1.6) return { kind: 'object', id: o.id, pt: { x: -4, y: -4 } };
+        const cands: [number, number][] = [[-1, dist(p, this.objRotHandle(o))], [-2, dist(p, objCorners(o)[2])], [-3, dist(p, L(o.w / 2, 0))], [-4, dist(p, L(0, o.d / 2))]];
+        // on a tiny item the handles sit on top of each other: shrink the radius to a third of the item's smaller side so each one stays reachable
+        const rr = Math.min(hr, Math.max(10 / this.v.scale, Math.min(o.w, o.d) / 2.2)); const best = cands.filter(([, d]) => d < (rr)).sort((a, b) => a[1] - b[1])[0] || cands.filter(([, d]) => d < hr).sort((a, b) => a[1] - b[1])[0];
+        if (best) return { kind: 'object', id: o.id, pt: { x: best[0], y: best[0] } };
       } }
       if (sel.kind === 'room') { const r = P.rooms.find(r => r.id === sel.id); if (r) { for (let i = 0; i < r.pts.length; i++) if (dist(p, r.pts[i]) < tol * 1.6) return { kind: 'room', id: r.id, pt: { x: i, y: -9 } };
         for (let i = 0; i < r.pts.length; i++) { const a = r.pts[i], b = r.pts[(i + 1) % r.pts.length]; if (dist(p, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }) < tol * 1.6) return { kind: 'room', id: r.id, pt: { x: i, y: -8 } }; } } }
@@ -594,10 +596,10 @@ export function drawPlan(c: CanvasRenderingContext2D, P0: Project, v: ViewXf, W:
       const off = ob.d / 2 + 18 * px; const rh = { x: ob.x + Math.sin(ob.rot) * off, y: ob.y - Math.cos(ob.rot) * off };
       c.lineWidth = 1.5 * px; c.beginPath(); c.moveTo(ob.x, ob.y); c.lineTo(rh.x, rh.y); c.stroke();
       c.fillStyle = '#fff'; c.beginPath(); c.arc(rh.x, rh.y, 7 * px, 0, 7); c.fill(); c.stroke();
-      c.fillStyle = '#1c7ed6'; c.fillRect(cs[2].x - 6 * px, cs[2].y - 6 * px, 12 * px, 12 * px);
+      const big = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches ? 1.45 : 1; c.fillStyle = '#1c7ed6'; c.fillRect(cs[2].x - 6 * px * big, cs[2].y - 6 * px * big, 12 * px * big, 12 * px * big);
       // side handles: width (right edge) and depth (front edge)
       const L2 = (lx: number, ly: number) => ({ x: ob.x + lx * Math.cos(ob.rot) - ly * Math.sin(ob.rot), y: ob.y + lx * Math.sin(ob.rot) + ly * Math.cos(ob.rot) });
-      for (const q of [L2(ob.w / 2, 0), L2(0, ob.d / 2)]) { c.fillStyle = '#fff'; c.strokeStyle = '#1c7ed6'; c.lineWidth = 2 * px; c.beginPath(); c.arc(q.x, q.y, 6 * px, 0, 7); c.fill(); c.stroke(); }
+      for (const q of [L2(ob.w / 2, 0), L2(0, ob.d / 2)]) { c.fillStyle = '#fff'; c.strokeStyle = '#1c7ed6'; c.lineWidth = 2 * px; c.beginPath(); c.arc(q.x, q.y, 6 * px * big, 0, 7); c.fill(); c.stroke(); }
       // live size: W × D × H
       const lbl = `${fmtLen(ob.w, { short: true })} × ${fmtLen(ob.d, { short: true })} × ${fmtLen(ob.h, { short: true })} h`; const top = L2(0, ob.d / 2 + 24 * px);
       c.font = `600 ${12 * px}px system-ui, sans-serif`; const tw = c.measureText(lbl).width; c.fillStyle = '#1c7ed6ee'; c.fillRect(top.x - tw / 2 - 5 * px, top.y - 9 * px, tw + 10 * px, 18 * px); c.fillStyle = '#fff'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(lbl, top.x, top.y); c.textAlign = 'left'; c.textBaseline = 'alphabetic';

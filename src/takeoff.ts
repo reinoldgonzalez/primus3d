@@ -120,7 +120,9 @@ function liveTakeoff(P: Project) {
   return { lines, total, matTotal, laborTotal, wallLf, floorSf, outdoorSf, curbLf, imperviousSf, footprintSf: foot };
 }
 export function options(P: Project = store.p) { return (P.options && P.options.length ? P.options : DEFAULT_OPTIONS); }
-export function optionPrice(o: { factor: number; price?: number | null }, base: number) { return o.price != null && o.price > 0 ? o.price : base * (o.factor || 1); }
+export function optionPrice(o: { factor: number; price?: number | null }, base: number) { return Math.round((o.price != null && o.price > 0 ? o.price : base * (o.factor || 1)) * 100) / 100; }
+/** dollars and cents (option prices, estimate total on the proposal) */
+export const money2 = (n: number) => n.toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 });
 export const money = (n: number) => n.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
 
 // ---- saved price lists (shared across projects on this device) ----
