@@ -8,7 +8,7 @@ import { ppReady, ppRead, PP_FILES, type PPRead } from './ppocr';
  * All coordinates returned are in ORIGINAL image pixels.
  */
 export interface DWall { a: { x: number; y: number }; b: { x: number; y: number }; t: number; ext: boolean }
-export interface DOpening { wall: number; at: number; w: number; kind: 'door' | 'window' | 'opening'; style: string; flip: boolean; hingeRight: boolean }
+export interface DOpening { wall: number; at: number; w: number; kind: 'door' | 'window' | 'opening' | 'slider'; style: string; flip: boolean; hingeRight: boolean }
 export interface DRoom { pts: { x: number; y: number }[]; name: string }
 export interface DDim { text: string; m: number; x0: number; y0: number; x1: number; y1: number; px?: number; v?: boolean; item?: number }
 export interface Detection {
@@ -482,7 +482,7 @@ export async function analyze(img: CanvasImageSource & { width: number; height: 
   // 5) collinear merge → wall lines with openings
   const longT = (src: string) => segs.filter(s => s.src === src && s.b - s.a >= 3 * Lmin).map(s => s.t);
   const maxT = Math.max(...(longT('thick').length ? longT('thick') : longT('pair')), 1);
-  type Line = { o: 'h' | 'v'; c: number; a: number; b: number; t: number; ext: boolean; ops: { a: number; b: number; kind: 'door' | 'window' | 'opening'; style: string }[] };
+  type Line = { o: 'h' | 'v'; c: number; a: number; b: number; t: number; ext: boolean; ops: { a: number; b: number; kind: 'door' | 'window' | 'opening'; style: string; syn?: boolean }[] };
   const lines: Line[] = []; const ws = segs.filter(s => s.src !== 'thin');
   const perpCross = (o: 'h' | 'v', c: number, a: number, b: number) => ws.some(s => s.o !== o && s.c > a + 1 && s.c < b - 1 && s.a <= c + s.t && s.b >= c - s.t);
   for (const o of ['h', 'v'] as const) {
@@ -548,6 +548,21 @@ export async function analyze(img: CanvasImageSource & { width: number; height: 
     const big = Math.max(0, ...tot.values());
     for (let i = lines.length - 1; i >= 0; i--) if ((tot.get(find(i)) || 0) < 0.12 * big) lines.splice(i, 1);
   }
+  // 6c) close the wall network: merge collinear pieces across short gaps, then run dangling ends on to the wall they were heading for
+  { const tolOf = (A: Line, B: Line) => Math.max(A.t, B.t) / 2 + lw + 2;
+    for (let pass = 0; pass < 3; pass++) { let merged = false;
+      for (const o of ['h', 'v'] as const) { const L = lines.filter(q => q.o === o).sort((p2, q2) => p2.a - q2.a);
+        for (const A of L) for (const B of L) { if (A === B || !lines.includes(A) || !lines.includes(B) || Math.abs(A.c - B.c) > tolOf(A, B) || B.a < A.a) continue; const gap = B.a - A.b; const both = A.ext && B.ext;
+          if (gap > px((both ? 14 : 5) * FT)) continue; if (gap > 0 && perpCross(o, (A.c + B.c) / 2, A.b, B.a) && !both) continue;
+          if (gap > px(14 * IN) && gap <= px(9 * FT)) A.ops.push({ a: A.b, b: B.a, kind: 'door', style: '', syn: true }); A.ops.push(...B.ops); A.c = (A.c * (A.b - A.a) + B.c * (B.b - B.a)) / (A.b - A.a + B.b - B.a); A.b = Math.max(A.b, B.b); A.t = Math.max(A.t, B.t); A.ext = A.ext || B.ext; A.ops.sort((x, y) => x.a - y.a); lines.splice(lines.indexOf(B), 1); merged = true; } }
+      if (!merged) break; }
+    const meets = (L: Line, e: number) => lines.some(P => P.o !== L.o && Math.abs(P.c - e) <= P.t / 2 + L.t / 2 + lw + 3 && L.c >= P.a - L.t - lw - 3 && L.c <= P.b + L.t + lw + 3);
+    const reach = px(8 * FT); let ext = 0;
+    for (const L of lines) for (const end of ['a', 'b'] as const) { const e = L[end]; if (meets(L, e)) continue; const dir = end === 'a' ? -1 : 1;
+      let best: Line | null = null, bd = reach;
+      for (const P of lines) { if (P.o === L.o) continue; const d = (P.c - e) * dir; if (d <= 0 || d >= bd) continue; const tol = L.t / 2 + lw + 3; const inSpan = L.c >= P.a - tol && L.c <= P.b + tol; const nearEnd = !inSpan && Math.min(Math.abs(L.c - P.a), Math.abs(L.c - P.b)) <= reach; if (inSpan || nearEnd) { bd = d; best = P; } }
+      if (best) { const gap = Math.abs(best.c - e) - best.t / 2; if (gap >= px(20 * IN) && gap <= px(50 * IN)) L.ops.push(end === 'a' ? { a: best.c + best.t / 2, b: e, kind: 'door', style: '', syn: true } : { a: e, b: best.c - best.t / 2, kind: 'door', style: '', syn: true }); L.ops.sort((x2, y2) => x2.a - y2.a); L[end] = best.c; ext++; if (L.c < best.a) best.a = L.c - L.t / 2; else if (L.c > best.b) best.b = L.c + L.t / 2; } }
+    (globalThis as any).__p3dExt = ext; }
   // 7) classify door gaps (swing arc beside the gap?)
   const dens = (x0: number, y0: number, x1: number, y1: number) => { let n = 0, on = 0; for (let y = Math.max(0, y0 | 0); y < Math.min(H, y1); y += 1) for (let x = Math.max(0, x0 | 0); x < Math.min(W, x1); x += 1) { n++; on += D[y * W + x]; } return n ? on / n : 0; };
   const dOps: DOpening[] = []; const dWalls: DWall[] = [];
@@ -565,21 +580,46 @@ export async function analyze(img: CanvasImageSource & { width: number; height: 
         if (swing) {
           const sgn = flip ? -1 : 1; const leaf = (s: number) => L.o === 'h' ? dens(s - 2, L.c + sgn * ht + (sgn > 0 ? 0 : -r), s + 3, L.c + sgn * ht + (sgn > 0 ? r : 0)) : dens(L.c - sgn * ht + (sgn > 0 ? -r : 0), s - 2, L.c - sgn * ht + (sgn > 0 ? 0 : r), s + 3);
           hingeRight = leaf(op.b) > leaf(op.a);
-          const ft = w * mpp / FT; if (ft > 4.6) style = 'french'; else style = L.ext ? 'exterior' : 'interior';
+          const ft = w * mpp / FT; if (L.ext && ft >= 7.5) { kind = 'slider' as any; style = ''; } else if (ft > 4.6) style = 'french'; else style = L.ext ? 'exterior' : 'interior';
         } else { const ft = w * mpp / FT; if (L.ext && ft >= 7.5) style = 'garage'; else { kind = 'opening'; style = 'opening'; } }
       }
-      dOps.push({ wall: wi, at: (mid - L.a) / k, w: w / k, kind, style, flip, hingeRight });
+      dOps.push({ wall: wi, at: (mid - L.a) / k, w: w / k, kind, style, flip, hingeRight, ...(op.syn ? { syn: true } : {}) } as any);
     }
   }
   // 8) rooms: rasterize walls, flood the outside, every closed pocket is a room
   const cs = Math.max(2, Math.round(lw)); const GW = Math.ceil(W / cs), GH = Math.ceil(H / cs); const G = new Uint8Array(GW * GH);
   for (const L of lines) { const ht = L.t / 2 + 0.5; const x0 = L.o === 'h' ? L.a - ht : L.c - ht, x1 = L.o === 'h' ? L.b + ht : L.c + ht, y0 = L.o === 'h' ? L.c - ht : L.a - ht, y1 = L.o === 'h' ? L.c + ht : L.b + ht;
     for (let y = Math.max(0, Math.floor(y0 / cs)); y <= Math.min(GH - 1, Math.floor(y1 / cs)); y++) for (let x = Math.max(0, Math.floor(x0 / cs)); x <= Math.min(GW - 1, Math.floor(x1 / cs)); x++) G[y * GW + x] = 1; }
-  const lab = new Int32Array(GW * GH); let nl = 0; const regions: { id: number; n: number; border: boolean; cells: number[] }[] = [];
-  for (let s0 = 0; s0 < G.length; s0++) { if (G[s0] || lab[s0]) continue; nl++; const st = [s0]; lab[s0] = nl; const reg = { id: nl, n: 0, border: false, cells: [] as number[] };
-    while (st.length) { const c = st.pop()!; reg.n++; reg.cells.push(c); const x = c % GW, y = (c / GW) | 0; if (!x || !y || x === GW - 1 || y === GH - 1) reg.border = true;
-      for (const nb of [x > 0 ? c - 1 : -1, x < GW - 1 ? c + 1 : -1, y > 0 ? c - GW : -1, y < GH - 1 ? c + GW : -1]) if (nb >= 0 && !G[nb] && !lab[nb]) { lab[nb] = nl; st.push(nb); } }
-    regions.push(reg); }
+  // flood the outside; every closed pocket is a room. Wall ends often stop short of each other on scans / phone screenshots,
+  // so also try closing gaps (thicken the walls by r cells, find the pockets, then grow each pocket back by r) and keep the radius that closes in the most.
+  const flood = (G0: Uint8Array) => { const lab0 = new Int32Array(GW * GH); let n0 = 0; const regs: { id: number; n: number; border: boolean; cells: number[] }[] = [];
+    for (let s0 = 0; s0 < G0.length; s0++) { if (G0[s0] || lab0[s0]) continue; n0++; const st = [s0]; lab0[s0] = n0; const reg = { id: n0, n: 0, border: false, cells: [] as number[] };
+      while (st.length) { const c = st.pop()!; reg.n++; reg.cells.push(c); const x = c % GW, y = (c / GW) | 0; if (!x || !y || x === GW - 1 || y === GH - 1) reg.border = true;
+        for (const nb of [x > 0 ? c - 1 : -1, x < GW - 1 ? c + 1 : -1, y > 0 ? c - GW : -1, y < GH - 1 ? c + GW : -1]) if (nb >= 0 && !G0[nb] && !lab0[nb]) { lab0[nb] = n0; st.push(nb); } }
+      regs.push(reg); }
+    return { lab: lab0, regs, nl: n0 }; };
+  const minCells0 = (12 * FT * FT) / (mpp * mpp * cs * cs);
+  const closedCells = (R: ReturnType<typeof flood>) => R.regs.filter(r => !r.border && r.n >= minCells0).reduce((t, r) => t + r.n, 0);
+  let best = flood(G); let bestN = closedCells(best); let closeR = 0;
+  const footCells = (() => { const R = flood(dilate(G, GW, GH, Math.max(1, Math.round(px(3 * FT) / cs)))); const out = R.regs.filter(r => r.border).reduce((t, r) => t + r.n, 0); return GW * GH - out; })();
+  for (const ft of [1, 2, 3, 4]) { if (bestN > 0.75 * footCells) break; const rr = Math.max(1, Math.round(px(ft * FT) / 2 / cs)); const Gd = dilate(G, GW, GH, rr); const R = flood(Gd);
+    // grow each pocket back over the thickened band (not over real walls), all pockets at once so they split the band fairly
+    const lab2 = R.lab; const keep = new Set(R.regs.filter(r => !r.border && r.n >= 4).map(r => r.id)); let front: number[] = []; for (let c = 0; c < lab2.length; c++) if (lab2[c] && !keep.has(lab2[c])) lab2[c] = 0; else if (lab2[c]) front.push(c);
+    for (let step = 0; step < rr + 1 && front.length; step++) { const nf: number[] = []; for (const c of front) { const x = c % GW; for (const nb of [x > 0 ? c - 1 : -1, x < GW - 1 ? c + 1 : -1, c - GW, c + GW]) if (nb >= 0 && nb < lab2.length && !G[nb] && Gd[nb] && !lab2[nb]) { lab2[nb] = lab2[c]; nf.push(nb); } } front = nf; }
+    const regs2 = R.regs.filter(r => keep.has(r.id)).map(r => ({ ...r, cells: [] as number[], n: 0 })); const byId = new Map(regs2.map(r => [r.id, r])); for (let c = 0; c < lab2.length; c++) { const r = byId.get(lab2[c]); if (r) { r.n++; r.cells.push(c); } }
+    const cand = { lab: lab2, regs: regs2, nl: R.nl }; const n = closedCells(cand); if (n > bestN * 1.25) { best = cand; bestN = n; closeR = ft; } }
+  // open-plan spaces (great room, foyer) whose outside wall still has a gap: everything inside the building envelope that no pocket claimed becomes a room too
+  { const rr = Math.max(1, Math.round(px(4 * FT) / cs)); const R = flood(dilate(G, GW, GH, rr)); const out = new Uint8Array(GW * GH); let front: number[] = [];
+    for (const r of R.regs) if (r.border) for (const c of r.cells) { out[c] = 1; front.push(c); }
+    for (let step = 0; step < rr + 1 && front.length; step++) { const nf: number[] = []; for (const c of front) { const x = c % GW; for (const nb of [x > 0 ? c - 1 : -1, x < GW - 1 ? c + 1 : -1, c - GW, c + GW]) if (nb >= 0 && nb < out.length && !G[nb] && !out[nb]) { out[nb] = 1; nf.push(nb); } } front = nf; }
+    const L0 = best.lab; const claimed = new Set(best.regs.filter(r => !r.border && r.n >= minCells0).map(r => r.id)); let id = Math.max(best.nl, ...best.regs.map(r => r.id)) + 1;
+    const free = (c: number) => !G[c] && !out[c] && !claimed.has(L0[c]);
+    const seen = new Uint8Array(GW * GH); let added = 0;
+    for (let s0 = 0; s0 < G.length; s0++) { if (seen[s0] || !free(s0)) continue; const cells: number[] = []; const st = [s0]; seen[s0] = 1;
+      while (st.length) { const c = st.pop()!; cells.push(c); const x = c % GW; for (const nb of [x > 0 ? c - 1 : -1, x < GW - 1 ? c + 1 : -1, c - GW, c + GW]) if (nb >= 0 && nb < G.length && !seen[nb] && free(nb)) { seen[nb] = 1; st.push(nb); } }
+      if (cells.length < minCells0 * 2.5) continue; for (const c of cells) L0[c] = id; best.regs.push({ id, n: cells.length, border: false, cells }); id++; added += cells.length; }
+    (globalThis as any).__p3dOpen = added; }
+  const lab = best.lab; const regions = best.regs; (globalThis as any).__p3dClose = { closeR, bestN, footCells };
   const minCells = (12 * FT * FT) / (mpp * mpp * cs * cs);
   const dRooms: DRoom[] = [];
   for (const r of regions) {
@@ -590,15 +630,27 @@ export async function analyze(img: CanvasImageSource & { width: number; height: 
   }
   // room names: biggest text line inside each room that is not a dimension
   const lineMap = new Map<number, OcrWord[]>(); words.forEach(w => (lineMap.get(w.line) || lineMap.set(w.line, []).get(w.line)!).push(w));
+  const NOTROOM = /^(shelving|sheving|shelf|attic|access|insulation|basulaton|egress|clg|cig|linen|gls|glass|wall|opening|cooler|wine|range|sink|refg|ref|d\/w|dw|level|bar|top|tray|kneewall|aff|means|of|in|ah\/u|ahu|ewh|wh|c\/u|cu|bench|lav|wc|shwr|hb|w|d|lt|cab|pantry cab)\b/i;
+  const ABBR: [RegExp, string][] = [[/^lndry\.?|^laund\.?$/i, 'Laundry'], [/^w\.?\s?i\.?\s?c\.?$|^wci$/i, 'W.I.C.'], [/^mstr\.?$/i, 'Master'], [/^br$|^bdrm\.?$/i, 'Bedroom'], [/^kit\.?$/i, 'Kitchen'], [/^liv\.?$/i, 'Living'], [/^din\.?$/i, 'Dining'], [/^gar\.?$/i, 'Garage'], [/^util\.?$/i, 'Utility'], [/^clo\.?$/i, 'Closet'], [/^stor\.?$/i, 'Storage'], [/^mech\.?$/i, 'Mechanical']];
+  const OPEN = /^(dining|living|kitchen|family|great|nook|breakfast|foyer|entry)/i;
+  const tidy = (t: string) => { let x = t.replace(/[^\w .&/'#-]/g, '').replace(/\s+/g, ' ').trim(); for (const [re, v] of ABBR) if (re.test(x)) x = v; x = x.replace(/^\d+\s*/, '').replace(/(\w)#(\d)/, '$1 #$2').replace(/\s*(\d+['"\u2019-].*|\d{2,}.*)$/, '').trim(); x = x.toLowerCase().replace(/(^|[\s/#(-])([a-z])/g, (_m, p1, c) => p1 + c.toUpperCase()).replace(/\bW\.i\.c\./i, 'W.I.C.'); if (/^Owner'?s$/i.test(x)) x = "Owner's Suite"; return x; };
+  const roomOps = dOps.map((o, idx) => { const w = dWalls[o.wall]; const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1; return { ...o, idx, p: { x: (w.a.x + (w.b.x - w.a.x) * o.at * k / L) / k, y: (w.a.y + (w.b.y - w.a.y) * o.at * k / L) / k }, t: w.t / k }; });
   for (const r of dRooms) {
-    let best = '', bh = 0, by = Infinity;
+    const found: { txt: string; hh: number; y: number; rw: boolean }[] = [];
     for (const ws2 of lineMap.values()) {
-      const inside = ws2.filter(w => /[A-Za-z]|^\d$/.test(w.text) && w.conf > 40 && pip({ x: (w.x0 + w.x1) / 2 / k, y: (w.y0 + w.y1) / 2 / k }, r.pts));
-      if (!inside.some(w => /[A-Za-z]{2,}/.test(w.text))) continue; const txt = inside.map(w => w.text).join(' ').replace(/[^\w .&/'-]/g, '').trim(); if (!txt || parseDim(txt)) continue;
-      const hh = Math.max(...inside.map(w => w.y1 - w.y0)) * (ROOMWORD.test(txt) ? 4 : inside.some(w => w.conf > 75 && /[A-Za-z]{3,}/.test(w.text)) ? 1 : 0.2), y = Math.min(...inside.map(w => w.y0));
-      if (hh > bh * 1.15 || (hh > bh * 0.85 && y < by)) { best = txt.replace(/\s*\d.*$/, '').trim() || txt; bh = hh; by = y; }
-    }
-    r.name = best.toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
+      const inside = ws2.filter(w => /[A-Za-z]|^\d$|^#\d$/.test(w.text) && w.conf > 40 && pip({ x: (w.x0 + w.x1) / 2 / k, y: (w.y0 + w.y1) / 2 / k }, r.pts));
+      if (!inside.some(w => /[A-Za-z]{2,}/.test(w.text))) continue; const raw = inside.sort((a2, b2) => a2.x0 - b2.x0).map(w => w.text).join(' ').trim(); if (!raw || parseDim(raw) || NOTROOM.test(raw.replace(/[^\w/ ]/g, ''))) continue;
+      const txt = tidy(raw); if (!txt || txt.length < 2 || NOTROOM.test(txt) || /^a[oc]{1,2}ess|^ins|bench$/i.test(txt)) continue; const rw = ROOMWORD.test(txt) || /laundry|w\.i\.c|suite|owner|pantry|closet/i.test(txt);
+      const hh = Math.max(...inside.map(w => w.y1 - w.y0)) * (rw ? (/w\.i\.c|closet|pantry/i.test(txt) ? 3 : 4) : inside.some(w => w.conf > 75 && /[A-Za-z]{3,}/.test(w.text)) ? 1 : 0.2);
+      found.push({ txt, hh, y: Math.min(...inside.map(w => w.y0)), rw }); }
+    found.sort((a2, b2) => b2.hh - a2.hh || a2.y - b2.y);
+    let name = found[0]?.txt || '';
+    const opens = [...new Set(found.filter(f => f.rw && OPEN.test(f.txt)).map(f => f.txt.replace(/\s.*$/, '')))]; if (opens.length >= 2) name = opens.slice(0, 3).join(' / ');
+    if (!name) { const xs = r.pts.map(q => q.x), ys = r.pts.map(q => q.y); const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+      const g = roomOps.find(o => (o.style === 'garage' || (o.kind as string) === 'slider' && o.w * mpp * k > 7.5 * FT) && o.p.x >= x0 - o.t && o.p.x <= x1 + o.t && o.p.y >= y0 - o.t && o.p.y <= y1 + o.t); const sf = polyAreaPx(r.pts) * (mpp * k) ** 2 / (FT * FT);
+      if (g && sf > 150) { name = 'Garage'; const d0 = dOps[g.idx]; d0.kind = 'door'; d0.style = 'garage'; } else if (sf < 45 && scaleFrom !== 'guess') name = 'Closet'; }
+    if (found.length && /shelving|sheving/i.test(found.map(f => f.txt).join(' ')) && !name) name = 'Closet';
+    r.name = name;
   }
   // scale from room-size labels ("BEDROOM 12'0" X 14'0"") when no dimension line gave it
   if (scaleFrom === 'guess' && !opts.forceMpp) {
@@ -618,7 +670,7 @@ export async function analyze(img: CanvasImageSource & { width: number; height: 
   }
   // still a guess: typical swing doors are 32" wide — a better ruler than wall thickness on small screenshots
   if (scaleFrom === 'guess' && !opts.forceMpp) {
-    const dw = dOps.filter(o => o.kind === 'door' && (o.style === 'interior' || o.style === 'exterior')).map(o => o.w * k).sort((a, b) => a - b);
+    const dw = dOps.filter(o => o.kind === 'door' && !(o as any).syn && (o.style === 'interior' || o.style === 'exterior')).map(o => o.w * k).sort((a, b) => a - b);
     if (dw.length >= 3) { const r = (32 * IN) / dw[dw.length >> 1]; if (Math.abs(r / mpp - 1) > 0.08) return analyze(img, { ...opts, forceMpp: r, forceNote: `guessed from ${dw.length} door widths (32" typical) — please check one wall`, words, dimItems, tItems, askDim, keepGuess: true } as any); }
   }
   // ceiling heights written in the rooms ("10'-0" CLG") → wall height
@@ -632,7 +684,7 @@ export async function analyze(img: CanvasImageSource & { width: number; height: 
   const sc = (d: DDim) => ({ ...d, x0: d.x0 / k, y0: d.y0 / k, x1: d.x1 / k, y1: d.y1 / k });
   return { w: W / k, h: H / k, walls, openings: dOps, rooms: dRooms, mpp: mpp * k, ceiling, elevations, scaleFrom, scaleNote, dims: dims.map(sc), longestDim: longestDim ? sc(longestDim) : null, ocrOk, askDim, cands: cands.slice(0, 12), words: words.map(w => ({ ...w, x0: w.x0 / k, y0: w.y0 / k, x1: w.x1 / k, y1: w.y1 / k })), ms: performance.now() - t0 };
 }
-const ROOMWORD = /\b(bed|bdrm|br|bath|ba|wc|toilet|kitchen|kit|living|liv|dining|din|family|great|garage|gar|master|mstr|closet|clo|wic|laundry|util|utility|pantry|porch|lanai|patio|deck|den|office|study|foyer|entry|lobby|hall|nook|bonus|media|game|loft|mud|storage|stor|mech|lr|dr|k|pool|cabana|guest|suite|room)\b/i;
+const ROOMWORD = /\b(lndry|suite|owner'?s|w\.?i\.?c|bed|bdrm|br|bath|ba|wc|toilet|kitchen|kit|living|liv|dining|din|family|great|garage|gar|master|mstr|closet|clo|wic|laundry|util|utility|pantry|porch|lanai|patio|deck|den|office|study|foyer|entry|lobby|hall|nook|bonus|media|game|loft|mud|storage|stor|mech|lr|dr|k|pool|cabana|guest|suite|room)\b/i;
 /** "12'0" X 14'0"", "12'-6" x 10'", "12 x 14" (feet) → [m, m] */
 function roomSize(t: string): [number, number] | null {
   const s = t.replace(/[’′`´]/g, "'").replace(/[”″]|''/g, '"').replace(/[×*]/g, 'x');
@@ -641,6 +693,7 @@ function roomSize(t: string): [number, number] | null {
   const v = (q: string) => { q = q.trim(); const d = parseDim(q); if (d) return d; const n = parseFloat(q); if (!n) return null; return /m$/.test(q) ? n : n * FT; };
   const a = v(m[1]), b = v(m[2]); if (!a || !b || a < 1.2 || b < 1.2 || a > 25 || b > 25) return null; return [a, b];
 }
+function polyAreaPx(P: { x: number; y: number }[]) { let a = 0; for (let i = 0; i < P.length; i++) { const p = P[i], q = P[(i + 1) % P.length]; a += p.x * q.y - q.x * p.y; } return Math.abs(a) / 2; }
 function pip(p: { x: number; y: number }, pts: { x: number; y: number }[]) { let ins = false; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) { const a = pts[i], b = pts[j]; if ((a.y > p.y) !== (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) ins = !ins; } return ins; }
 /** Outer boundary of a labelled grid region as an orthogonal polygon (grid-corner coordinates). */
 function trace(lab: Int32Array, GW: number, GH: number, id: number) {
@@ -688,13 +741,18 @@ export function deskew(src: HTMLCanvasElement): { cv: HTMLCanvasElement; deg: nu
 
 /** Area of everything closed in by the walls (outside flood-fill), in detection pixels². */
 export function footprintPx(det: Detection): number {
-  const f = Math.min(1, 900 / Math.max(det.w, det.h)); const W = Math.ceil(det.w * f) + 2, H = Math.ceil(det.h * f) + 2; const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d', { willReadFrequently: true })!;
-  x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.strokeStyle = '#000'; x.lineCap = 'square'; for (const w of det.walls) { x.lineWidth = Math.max(3, w.t * f + 3); x.beginPath(); x.moveTo(w.a.x * f + 1, w.a.y * f + 1); x.lineTo(w.b.x * f + 1, w.b.y * f + 1); x.stroke(); }
-  const d = x.getImageData(0, 0, W, H).data; const out = new Uint8Array(W * H); const st = [0]; out[0] = 1;
-  while (st.length) { const j = st.pop()!; const px = j % W; for (const q of [j - 1, j + 1, j - W, j + W]) { if (q < 0 || q >= W * H || out[q] || Math.abs((q % W) - px) > 1 || d[q * 4] < 128) continue; out[q] = 1; st.push(q); } }
+  const f = Math.min(1, 900 / Math.max(det.w, det.h)); const r = det.mpp > 0 ? Math.max(1, Math.round(4 * FT / det.mpp * f)) : 0; const P = r + 2; const W = Math.ceil(det.w * f) + 2 * P, H = Math.ceil(det.h * f) + 2 * P; const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d', { willReadFrequently: true })!;
+  x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.strokeStyle = '#000'; x.lineCap = 'square'; for (const w of det.walls) { x.lineWidth = Math.max(3, w.t * f + 3); x.beginPath(); x.moveTo(w.a.x * f + P, w.a.y * f + P); x.lineTo(w.b.x * f + P, w.b.y * f + P); x.stroke(); }
+  const d = x.getImageData(0, 0, W, H).data; const wall = new Uint8Array(W * H); for (let i = 0; i < W * H; i++) wall[i] = d[i * 4] < 128 ? 1 : 0;
+  // gaps in the outside wall up to ~8 ft are bridged (thicken the walls 4 ft, flood the outside, then let the outside creep back 4 ft over open floor)
+  const thick = r ? dilate(wall, W, H, r) : wall;
+  const out = new Uint8Array(W * H); let front = [0]; out[0] = 1;
+  while (front.length) { const j = front.pop()!; const px = j % W; for (const q of [j - 1, j + 1, j - W, j + W]) { if (q < 0 || q >= W * H || out[q] || Math.abs((q % W) - px) > 1 || thick[q]) continue; out[q] = 1; front.push(q); } }
+  front = []; for (let i = 0; i < W * H; i++) if (out[i]) front.push(i);
+  for (let step = 0; step < r + 1 && front.length; step++) { const nf: number[] = []; for (const j of front) { const px = j % W; for (const q of [j - 1, j + 1, j - W, j + W]) { if (q < 0 || q >= W * H || out[q] || Math.abs((q % W) - px) > 1 || wall[q]) continue; out[q] = 1; nf.push(q); } } front = nf; }
   let n = 0; for (let i = 0; i < W * H; i++) if (!out[i]) n++; return n / (f * f);
 }
-export interface AreaTable { ac?: number; garage?: number; lanai?: number; entry?: number; underRoof?: number; text: string }
+export interface AreaTable { ac?: number; garage?: number; lanai?: number; entry?: number; underRoof?: number; nonAc?: number; checked?: boolean; text: string }
 /** Reads a "BUILDING AREA" table (A/C living, garage, lanai, under roof) from the sheet around the drawing. */
 export async function readAreaTable(page: HTMLCanvasElement, skip: { x: number; y: number; w: number; h: number } | null, onProgress?: (s: string) => void): Promise<AreaTable | null> {
   const W = page.width, H = page.height; const sb = skip || { x: 0, y: 0, w: 0, h: 0 };
@@ -703,7 +761,7 @@ export async function readAreaTable(page: HTMLCanvasElement, skip: { x: number; 
   for (const [x0, y0, w, h] of regs) { const sc = Math.min(4, 4000 / Math.max(w, h)); const c = document.createElement('canvas'); c.width = Math.round(w * sc); c.height = Math.round(h * sc); const x = c.getContext('2d')!; x.imageSmoothingQuality = 'high'; x.drawImage(page, x0, y0, w, h, 0, 0, c.width, c.height);
     let ws: OcrWord[] = [];
     if (!(globalThis as any).__p3dNoPP && await ppReady().catch(() => false)) { const g = grayOf(c); const ti = findTextItems(g, Math.min(225, Math.max(200, otsu(g) + 40)), c.width, c.height); if (ti.items.length) ws = await ppTextItems(c, ti.items, onProgress, 400); }
-    if (ws.length < 3) ws = await ocr(c, onProgress); const base = words.length ? Math.max(...words.map(q => q.line)) + 1 : 0; ws.forEach(q => words.push({ ...q, line: q.line + base })); }
+    if (ws.length < 3) ws = await ocr(c, onProgress); const base = words.length ? Math.max(...words.map(q => q.line)) + 1 : 0; ws.forEach(q => words.push({ ...q, line: q.line + base, reg: regs.findIndex(r2 => r2[0] === x0 && r2[1] === y0 && r2[2] === w && r2[3] === h) } as any)); }
   // group into rows by height (sparse-text mode puts each word on its own "line")
   const rows: OcrWord[][] = []; for (const w of [...words].sort((a, b) => (a.y0 + a.y1) - (b.y0 + b.y1))) { const cy = (w.y0 + w.y1) / 2, hh = w.y1 - w.y0; const r = rows.find(r2 => r2[0].line === w.line - (w.line - r2[0].line) && Math.abs((r2[0].y0 + r2[0].y1) / 2 - cy) < Math.max(hh, r2[0].y1 - r2[0].y0) * 0.5 && Math.abs(r2[0].line - w.line) < 1e6); if (r) r.push(w); else rows.push([w]); }
   // split rows with a big horizontal gap (table vs. stamp text next to it)
@@ -711,8 +769,34 @@ export async function readAreaTable(page: HTMLCanvasElement, skip: { x: number; 
   const T: AreaTable = { text: '' }; const num = (t: string) => { const m = /(\d{1,2},?\d{3}|\d{2,4})\s*(SQ|SF|S\.F)/i.exec(t) || /(\d{1,2},?\d{3}|\d{2,4})\s*$/.exec(t); return m ? +m[1].replace(',', '') : 0; };
   for (const ws of lines.values()) { const t = ws.sort((a, b) => a.x0 - b.x0).map(w => w.text).join(' ').toUpperCase(); const v = num(t); if (!v) continue;
     if (/UNDER\s*ROOF/.test(t)) T.underRoof = v; else if (/NON/.test(t)) continue; else if (/LIVING|A\/C|CONDITIONED/.test(t)) T.ac = v; else if (/GARAGE/.test(t)) T.garage = v; else if (/LANAI|PORCH|PATIO/.test(t)) T.lanai = (T.lanai || 0) + v; else if (/ENTRY/.test(t)) T.entry = v; }
+  // second, focused read: crop around the table's labels, enlarge, read it as one text block, and parse row by row
+  const anchors = words.filter(w => /TOTAL|LIVING|A\/C|GARAGE|LANAI|UNDER|ROOF|ENTRY|BUILDING|AREA/i.test(w.text));
+  if (anchors.length >= 2 && [T.ac, T.garage, T.underRoof, T.lanai].filter(Boolean).length < 3) {
+    // anchors are in the enlarged region canvases; map back by redoing the crop per region
+    for (const [x0, y0, w, h] of regs) { const sc = Math.min(4, 4000 / Math.max(w, h)); const ri = regs.findIndex(r2 => r2[0] === x0 && r2[1] === y0); const mine = anchors.filter(a => (a as any).reg === ri); if (mine.length < 2) continue;
+      const ax0 = Math.min(...mine.map(a => a.x0)) / sc + x0, ax1 = Math.max(...mine.map(a => a.x1)) / sc + x0, ay0 = Math.min(...mine.map(a => a.y0)) / sc + y0, ay1 = Math.max(...mine.map(a => a.y1)) / sc + y0; const rh = Math.max(8, (ay1 - ay0) / Math.max(1, mine.length));
+      const bx0 = Math.max(0, ax0 - 0.15 * (ax1 - ax0) - 10), bx1 = Math.min(W, ax1 + Math.max(1.2 * (ax1 - ax0), 160)), by0 = Math.max(0, ay0 - 4 * rh), by1 = Math.min(H, ay1 + 5 * rh);
+      const votes: Record<string, number[]> = {}; const vote = (kk: string, v: number) => (votes[kk] ||= []).push(v);
+      for (const [k0, v0] of Object.entries(T)) if (typeof v0 === 'number') vote(k0, v0);
+      const texts: string[] = [];
+      for (const [zz, flt, psm] of [[3, 'none', '6'], [4, 'none', '6'], [3, 'grayscale(1)', '4']] as [number, string, string][]) {
+        const z = Math.min(zz, 2400 / Math.max(1, bx1 - bx0)); const c = document.createElement('canvas'); c.width = Math.round((bx1 - bx0) * z); c.height = Math.round((by1 - by0) * z); const x = c.getContext('2d', { willReadFrequently: true })!; x.imageSmoothingQuality = 'high'; x.filter = flt; x.drawImage(page, bx0, by0, bx1 - bx0, by1 - by0, 0, 0, c.width, c.height);
+        const r = await ocrWith(c, { tessedit_pageseg_mode: psm }).catch(() => null); if (!r) continue; texts.push(r.text);
+        for (const ln of r.text.split(/\n+/)) { const t = ln.toUpperCase().replace(/[|]/g, ' '); const m = /(\d{2,5})\s*(?:S|Q|\$|F|$)/.exec(t.replace(/(\d),(\d{3})/, '$1$2')); if (!m) continue; let v = +m[1]; if (v > 20000) v = Math.floor(v / 10);
+          if (/UNDER\s*R/.test(t)) vote('underRoof', v); else if (/NON/.test(t)) vote('nonAc', v); else if (/LIVING|A\/C|CONDITIONED/.test(t)) vote('ac', v); else if (/GARAGE/.test(t)) vote('garage', v); else if (/LANAI|PORCH|PATIO/.test(t)) vote('lanai', v); else if (/ENTRY/.test(t)) vote('entry', v); } }
+      (globalThis as any).__tblText = texts.join(' || ');
+      for (const [k0, vs] of Object.entries(votes)) { const cnt = new Map<number, number>(); vs.forEach(v => cnt.set(v, (cnt.get(v) || 0) + 1)); (T as any)[k0] = [...cnt].sort((p2, q2) => q2[1] - p2[1])[0][0]; }
+      if (T.nonAc && T.lanai !== undefined && T.entry !== undefined) { const g = T.nonAc - T.lanai - T.entry; if (g > 150 && (!T.garage || T.garage < 150 || T.garage > 1500 || T.garage + T.lanai + T.entry !== T.nonAc)) { T.garage = g; (T as any).gDer = true; } }
+      break; } }
+  // the table adds up: A/C + non-A/C = under roof, and non-A/C = garage + lanai + entry. Use that to fix a misread digit (3↔5↔8, 1↔7, 0↔6↔9)
+  { const alt: Record<string, string> = { '3': '58', '5': '36', '8': '360', '6': '508', '0': '689', '9': '0', '1': '7', '7': '1' };
+    const variants = (v: number) => { const s0 = String(v); const out = [v]; for (let i = 0; i < s0.length; i++) for (const ch of alt[s0[i]] || '') out.push(+(s0.slice(0, i) + ch + s0.slice(i + 1))); return out; };
+    const non = T.nonAc ?? ((T.garage || 0) + (T.lanai || 0) + (T.entry || 0) || undefined);
+    if (T.ac && non && T.underRoof && T.ac + non !== T.underRoof) { const fix = variants(T.ac).find(a => a + non === T.underRoof) ?? null; if (fix) { T.ac = fix; T.checked = true; } else { const u = variants(T.underRoof).find(u2 => T.ac! + non === u2); if (u) { T.underRoof = u; T.checked = true; } } }
+    else if (T.ac && non && T.underRoof) T.checked = true;
+    if (!T.ac && non && T.underRoof && T.underRoof > non) { T.ac = T.underRoof - non; T.checked = true; } }
   if (T.ac && T.ac < 800) delete T.ac; if (T.garage && (T.garage < 150 || T.garage > 1500)) delete T.garage; if (T.underRoof && T.underRoof < 900) delete T.underRoof;
-  const parts = [T.ac && `A/C living ${T.ac}`, T.garage && `garage ${T.garage}`, T.lanai && `lanai ${T.lanai}`, T.entry && `entry ${T.entry}`, T.underRoof && `under roof ${T.underRoof}`].filter(Boolean);
+  const parts = [T.ac && `A/C living ${T.ac}${T.checked ? ' (adds up ✓)' : ''}`, T.garage && `garage ${T.garage}${(T as any).gDer ? ' (from the totals)' : ''}`, T.lanai && `lanai ${T.lanai}`, T.entry && `entry ${T.entry}`, T.underRoof && `under roof ${T.underRoof}`].filter(Boolean);
   T.text = parts.join(', '); return parts.length ? T : null;
 }
 

@@ -150,7 +150,7 @@ body.viewer #hint { display: none !important; }
 .cqsvg { position: absolute; left: 0; top: 0; pointer-events: none; } .cqsvg polygon { fill: rgba(232,89,12,.12); stroke: #e8590c; stroke-width: 2; }
 .cqh { position: absolute; width: 36px; height: 36px; margin: -18px 0 0 -18px; border-radius: 50%; background: rgba(232,89,12,.35); border: 3px solid #e8590c; touch-action: none; cursor: grab; }
 .cqh::after { content: ''; position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: #e8590c; }
-@media (max-width: 560px) { #reviewbar.mini .rbtxt > :not(b):not(.warn) { display: none; } #reviewbar .rbtxt b { cursor: pointer; } #reviewbar .rbtxt b::before { content: '▾ '; } #reviewbar.mini .rbtxt b::before { content: '▸ '; } body:has(#reviewbar) #hint, body:has(#placebar) #hint { display: none !important; } }
+@media (max-width: 560px) { #reviewbar.mini .rbtxt > :not(b):not(.warn):not(.ok) { display: none; } #reviewbar .rbtxt b { cursor: pointer; } #reviewbar .rbtxt b::before { content: '▾ '; } #reviewbar.mini .rbtxt b::before { content: '▸ '; } body:has(#reviewbar) #hint, body:has(#placebar) #hint { display: none !important; } }
 /* scale confirm: "Is this 52'-0"?" with a picture of the label, and the dimension picker */
 .askdim { display: flex; gap: 10px; align-items: center; background: #fff7ed; border: 1px solid #fdba74; border-radius: 12px; padding: 8px; margin: 6px 0; }
 .askdim img { max-width: 45%; max-height: 90px; border-radius: 8px; border: 1px solid #e5e7eb; background: #fff; }
