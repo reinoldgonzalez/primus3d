@@ -1,3 +1,4 @@
+import { getContract, contractIssues } from './contract';
 import './style.css';
 import { store, setViewSkin, DEFAULT_OPTIONS, newProject, uid, Pt, Wall, Room, Obj, Project, dist, wallLen, wallAngle, wallDir, polyArea, polyPerimeter, roomOutline, FLOORS, findSel, mergeCollinearWalls, migrate, ScanRef } from './model';
 import { PlanView, Tool, findEnclosure } from './plan';
@@ -497,7 +498,7 @@ async function openMenu() {
     I('🏊', 'Add pool + deck + cage + equipment pad', () => poolPreset()), I('🧰', 'Templates', () => templatesMenu()),
     F('📥', 'Open project file (.json)', '.json,application/json', fs => importJSON(fs[0])), I('💾', 'Save project file (.json backup)', () => exportJSON()),
     I('📏', `Units: ${getUnits() === 'imperial' ? 'feet & inches' : 'metric'} (tap to switch)`, () => { const u = getUnits() === 'imperial' ? 'metric' : 'imperial'; setUnits(u); store.mutate(p => { p.units = u; }); }),
-    I('🏢', 'Business info (proposals & customer links)', () => bizMenu()), I('☀️', 'Display: sunlight mode & text size', () => displayMenu()),
+    I('🏢', 'Business info (proposals & customer links)', () => bizMenu()), I('📄', 'Contract terms: payment schedule + Florida notices', () => contractMenu()), I('☀️', 'Display: sunlight mode & text size', () => displayMenu()),
     I('⚙️', 'Default wall height & thickness', () => defaultsMenu()), I('💲', 'Takeoff, prices & options', () => openTakeoff()), I('❓', 'Help & tips', () => help()));
   if (document.body.classList.contains('desk') && !standalone()) list.append(I('⬇️', 'Install as an app on this computer', () => installApp()));
   if (store.p.background) list.prepend(I('🖼️', 'Blueprint settings (scale, opacity, lock)', () => { store.select({ kind: 'background', id: 'bg' }); openSheet('props'); }));
@@ -516,7 +517,8 @@ const fileBase = () => (store.p.name || 'primus3d').replace(/[^\w\- ]+/g, '').tr
 async function doExportPNG() { toast('Making image…'); const b = await exportPNG(underlay, true); shareOrDownload(b, fileBase() + '-plan.png'); }
 async function doShot() { const was = view; if (view !== '3d' && view !== 'walk') { setView('3d'); await new Promise(r => setTimeout(r, 400)); } const url = v3.screenshot(); const b = await (await fetch(url)).blob(); shareOrDownload(b, fileBase() + '-3d.png'); if (was !== view && was === 'plan') setView('plan'); }
 async function doExportPDF() {
-  toast(takeoff().total ? 'Building proposal PDF…' : 'Building proposal PDF… No unit prices are set yet, so it says “price on request” (tap $ Set prices to add them).', takeoff().total ? 4000 : 7000); const was = view;
+  if (getContract().on && !getBiz().license) toast('⚠️ Your License # is blank — Florida requires it on every proposal. Add it in Menu → Business info.', 6000);
+  else toast(takeoff().total ? 'Building proposal PDF…' : 'Building proposal PDF… No unit prices are set yet, so it says “price on request” (tap $ Set prices to add them).', takeoff().total ? 4000 : 7000); const was = view;
   let shot: string | undefined; try { if (store.p.walls.length || store.p.objects.length) { if (view !== '3d') { setView('3d'); await new Promise(r => setTimeout(r, 500)); } v3.fitView(); await new Promise(r => setTimeout(r, 300)); shot = v3.screenshot(); } } catch { /* ignore */ }
   if (was !== view) setView(was);
   const b = await exportPDF(underlay, true, shot); shareOrDownload(b, fileBase() + '-proposal.pdf');
@@ -1304,6 +1306,25 @@ function approveModal(p: any, B: any) {
     h('p', { class: 'muted' }, '✍️ Sign & send makes a signed PDF (your signature, name, date/time and a tamper fingerprint) and opens Share so you can send it to your contractor. Or approve by text/email. Nothing is stored on a server and no payment is taken here.')), [{ label: 'Close' }], { wide: true });
 }
 
+// ---------- contract package (payment schedule + Florida notices on the proposal PDF) ----------
+async function contractMenu() {
+  const c = getContract(); const B = getBiz();
+  const rowsEl = h('div', {}); const issuesEl = h('div', {});
+  const refresh = () => { rowsEl.innerHTML = ''; c.schedule.forEach((m, i) => { const n = h('input', { class: 'inp', value: m.name, style: 'flex:1;min-width:0' }) as HTMLInputElement; n.oninput = () => { m.name = n.value; };
+      const pc = h('input', { class: 'inp', value: String(m.pct), inputmode: 'decimal', style: 'max-width:5.5em' }) as HTMLInputElement; pc.oninput = () => { m.pct = +pc.value || 0; showIssues(); };
+      rowsEl.append(h('div', { class: 'row', style: 'flex-wrap:nowrap;align-items:center;gap:6px;margin-bottom:6px' }, n, pc, h('span', { class: 'muted' }, '%'), h('button', { class: 'btn', title: 'Remove', onclick: () => { c.schedule.splice(i, 1); refresh(); } }, '✕'))); });
+    rowsEl.append(h('button', { class: 'btn', onclick: () => { c.schedule.push({ name: 'Milestone', pct: 0 }); refresh(); } }, '+ Add a payment')); showIssues(); };
+  const showIssues = () => { const iss = contractIssues(c, B.license || ''); issuesEl.innerHTML = ''; for (const t of iss) issuesEl.append(h('div', { class: 'warn' }, '⚠️ ' + t)); };
+  const pay = h('textarea', { class: 'inp', rows: 2, style: 'font:inherit' }, c.payBy) as HTMLTextAreaElement; const terms = h('textarea', { class: 'inp', rows: 3, style: 'font:inherit' }, c.terms) as HTMLTextAreaElement;
+  const on = h('input', { type: 'checkbox' }) as HTMLInputElement; on.checked = c.on;
+  refresh();
+  const body = h('div', {}, h('label', { class: 'row' }, on, h('span', {}, ' Add the agreement page to the proposal PDF')), sec('Payment schedule (% of the contract price)'), rowsEl, issuesEl,
+    h('label', { class: 'field' }, h('span', {}, 'How the customer pays'), pay), h('label', { class: 'field' }, h('span', {}, 'Terms'), terms),
+    h('p', { class: 'muted' }, 'The page also prints your License # (F.S. 489.119), the Homeowners\' Construction Recovery Fund notice (F.S. 489.1425) and the construction lien law notice in 12-pt bold capitals with owner signature lines (F.S. 713.015). If the deposit is over 10% it adds the F.S. 489.126 permit timing note.'),
+    h('p', { class: 'warn' }, '⚖️ This is a template, not legal advice. Have a Florida construction attorney review it before using it as your contract.'));
+  const r = await modal('Contract terms', body, [{ label: 'Cancel', value: null }, { label: 'Save', primary: true, value: 'ok' }], { wide: true }); if (r !== 'ok') return;
+  c.on = on.checked; c.payBy = pay.value; c.terms = terms.value; store.mutate(p => { (p as any).contract = c; }); const iss = contractIssues(c, B.license || ''); toast(iss.length ? '⚠️ Saved, but: ' + iss.join(' ') : 'Saved. The agreement page is added to the proposal PDF.', iss.length ? 7000 : 3000);
+}
 // ---------- business info, display ----------
 async function bizMenu() {
   const B = getBiz(); const f = (k: keyof typeof B, l: string, type = 'text') => { const i = h('input', { class: 'inp', value: B[k], type }) as HTMLInputElement; i.dataset.k = k; return h('label', { class: 'field' }, h('span', {}, l), i); };
@@ -1354,6 +1375,7 @@ installBtn.addEventListener('click', installApp);
 
 (window as any).__p3d = { catalog: { CATALOG, OPENINGS, MATS, HEADERS, groupOf }, openCatalog, addAllHeaders, setViewSkin, tierChips,
   catCheck: async () => { const m = await import('./thumbs'); const bad: string[] = []; let meshes = 0; for (const k of [...OPENINGS.map(o => o.key), ...CATALOG.map(c => c.key)]) { try { const g = m.modelFor(k); if (!g) { bad.push(k + ':none'); continue; } let n = 0; g.traverse((x: any) => { if (x.isMesh) n++; }); meshes += n; const T = await import('three'); const b = new T.Box3().setFromObject(g); const sz = b.getSize(new T.Vector3()); if (!n || b.isEmpty() || !(sz.x > 0 && sz.y >= 0 && sz.z > 0) || ![sz.x, sz.y, sz.z].every(Number.isFinite)) bad.push(k + ':empty'); } catch (e: any) { bad.push(k + ':' + e.message); } } return { n: OPENINGS.length + CATALOG.length, meshes, bad }; },
+  proposalPdf: async () => { const b = await exportPDF(null, true); const u8 = new Uint8Array(await b.arrayBuffer()); let s = ''; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode(...u8.subarray(i, i + 8192)); return btoa(s); }, contractMenu,
   review: () => review, warmOcr, upload: uploadFiles, poolPreset, setbackIssues, store, plan, v3, photo, addRect, setView, takeoff, setbacks, shareUrl, permit: async () => shareOrDownload(await exportPermitPDF(), fileBase() + '-permit.pdf') };
 boot();
 window.addEventListener('beforeunload', () => { if (store.dirty && !store.readOnly) saveNow(); });

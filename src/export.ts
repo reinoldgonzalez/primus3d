@@ -68,7 +68,8 @@ export async function exportPDF(underlay: Underlay | null, withBackground: boole
     y += 30; doc.setFontSize(12); doc.text('Choose your option', 36, y); doc.setFontSize(10);
     for (const o of options(P)) { y += 22; doc.rect(36, y - 9, 10, 10); doc.setFont('helvetica', 'bold'); doc.text(`${o.name} — ${T.total ? money(optionPrice(o, T.total)) : 'price on request'}`, 54, y); doc.setFont('helvetica', 'normal'); doc.text(o.desc || '', 260, y); }
     y += 40; doc.line(36, y, 300, y); doc.line(340, y, 520, y); doc.setFontSize(8); doc.text('Customer approval (signature)', 36, y + 11); doc.text('Date', 340, y + 11);
-    doc.text('Prices valid 30 days. Final price confirmed after site verification. No payment is collected by this document.', 36, PH - 24); }
+    doc.text('Prices valid 30 days. Final price confirmed after site verification. No payment is collected by this document.', 36, PH - 24);
+    addContractPages(doc, { total: T.total, money, biz: B, P }); }
   if (shot3d) { doc.addPage(); doc.setFont('helvetica', 'bold'); doc.setFontSize(16); doc.text('3D view', 36, 40); const im = await loadImg(shot3d); const k = Math.min((PW - 72) / im.width, (PH - 90) / im.height); doc.addImage(shot3d, 'PNG', 36, 56, im.width * k, im.height * k); }
   return doc.output('blob');
 }
@@ -94,6 +95,7 @@ import { setbacks, edgeName, lotArea, setbackIssues } from './site';
 const pdfSafe = (t: any): any => Array.isArray(t) ? t.map(pdfSafe) : typeof t !== 'string' ? t : t.replace(/→/g, '->').replace(/✓/g, 'OK').replace(/[⚠️]/g, '!').replace(/×/g, 'x').replace(/[≥]/g, '>=').replace(/[≤]/g, '<=').replace(/[^\x00-\xff–—‘’“”•…]/g, '');
 import { takeoff, options, optionPrice, money } from './takeoff';
 import { getBiz } from './share';
+import { addContractPages } from './contract';
 const FTm = 0.3048;
 type Box = { x0: number; y0: number; x1: number; y1: number };
 function boxOf(pts: { x: number; y: number }[], pad = 0): Box { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const q of pts) { x0 = Math.min(x0, q.x); y0 = Math.min(y0, q.y); x1 = Math.max(x1, q.x); y1 = Math.max(y1, q.y); } return { x0: x0 - pad, y0: y0 - pad, x1: x1 + pad, y1: y1 + pad }; }
