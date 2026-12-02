@@ -87,6 +87,7 @@ function renderDock() {
     { id: 'ar', icon: '📱', label: 'AR in yard', act: () => arMenu() },
     { id: 'present', icon: '✨', label: 'Present', on: !!presenter?.on, act: () => togglePresent() },
     { id: 'ceil', icon: '🏠', label: 'Ceilings', on: v3.showCeilings, act: () => { v3.showCeilings = !v3.showCeilings; store.emit('change'); renderDock(); } },
+    { id: 'video', icon: '🎬', label: 'Video', on: false, act: () => void videoMenu() },
     { id: 'roof', icon: '🛖', label: 'Roof', on: v3.showRoof, act: () => { v3.showRoof = !v3.showRoof; store.emit('change'); renderDock(); if (v3.showRoof && !(store.p as any).roof) toast('Automatic roof from the walls. Menu → Roof to pick hip/gable and pitch.', 4000); } },
   ];
   else if (view === 'walk') btns = [
@@ -516,7 +517,7 @@ async function openMenu() {
     I('🏊', 'Add pool + deck + cage + equipment pad', () => poolPreset()), I('🧰', 'Templates', () => templatesMenu()),
     F('📥', 'Open project file (.json)', '.json,application/json', fs => importJSON(fs[0])), I('💾', 'Save project file (.json backup)', () => exportJSON()),
     I('📏', `Units: ${getUnits() === 'imperial' ? 'feet & inches' : 'metric'} (tap to switch)`, () => { const u = getUnits() === 'imperial' ? 'metric' : 'imperial'; setUnits(u); store.mutate(p => { p.units = u; }); }),
-    I('📒', 'Price book: your material + labor rates', () => priceBookMenu()), I('🏢', 'Business info (proposals & customer links)', () => bizMenu()), I('📄', 'Contract terms: payment schedule + Florida notices', () => contractMenu()), I('🛖', 'Roof: hip / gable, pitch, overhang', () => roofMenu()), I('☀️', 'Display: sunlight mode & text size', () => displayMenu()),
+    I('📒', 'Price book: your material + labor rates', () => priceBookMenu()), I('🏢', 'Business info (proposals & customer links)', () => bizMenu()), I('📄', 'Contract terms: payment schedule + Florida notices', () => contractMenu()), I('🛖', 'Roof: hip / gable, pitch, overhang', () => roofMenu()), I('🎬', 'Flythrough video (MP4)', () => videoMenu()), I('☀️', 'Display: sunlight mode & text size', () => displayMenu()),
     I('⚙️', 'Default wall height & thickness', () => defaultsMenu()), I('💲', 'Takeoff, prices & options', () => openTakeoff()), I('❓', 'Help & tips', () => help()));
   if (document.body.classList.contains('desk') && !standalone()) list.append(I('⬇️', 'Install as an app on this computer', () => installApp()));
   if (store.p.background) list.prepend(I('🖼️', 'Blueprint settings (scale, opacity, lock)', () => { store.select({ kind: 'background', id: 'bg' }); openSheet('props'); }));
@@ -1355,6 +1356,18 @@ async function roofMenu() {
   const r = await modal('Roof', body, [{ label: 'Cancel', value: null }, { label: 'Save', primary: true, value: 'ok' }]); if (r !== 'ok') return;
   const o = parseLen(ov.value); if (o != null && o >= 0) c.overhang = o; store.mutate(p => { (p as any).roof = c; }); v3.showRoof = true; if (view !== '3d') setView('3d'); renderDock(); toast(`Roof: ${c.type}, ${c.pitch}/12`);
 }
+// ---------- flythrough video (MP4) ----------
+async function recordVideo(o: { seconds: number; fps: number; w: number; h: number }, force?: 'recorder') { if (view !== '3d') { setView('3d'); await new Promise(r => setTimeout(r, 600)); } const V = await import('./video'); return V.recordFlythrough(v3, o, force); }
+async function videoMenu() {
+  let secs = 12, res = 720; const chips = (opts: [number, string][], cur: number, set: (v: number) => void) => { const row = h('div', { class: 'row wrap' }); const draw = (v: number) => { row.innerHTML = ''; for (const [k, l] of opts) row.append(h('button', { class: 'chip' + (k === v ? ' on' : ''), onclick: () => { set(k); draw(k); } }, l)); }; draw(cur); return row; };
+  const body = h('div', {}, h('p', { class: 'muted' }, 'A smooth fly-around of the 3D model as an MP4 you can text or post. Turn on Present first for sky, grass and the roof.'),
+    sec('Length'), chips([[8, '8 s'], [12, '12 s'], [20, '20 s']], secs, v => { secs = v; }), sec('Size'), chips([[720, '720p'], [1080, '1080p']], res, v => { res = v; }));
+  const r = await modal('🎬 Flythrough video', body, [{ label: 'Cancel', value: null }, { label: 'Make video', primary: true, value: 'ok' }]); if (r !== 'ok') return;
+  const w = res === 1080 ? 1920 : 1280, hh = res === 1080 ? 1080 : 720; toast('Making the video… keep this screen open', 60000);
+  try { let last = 0; const out = await recordVideo({ seconds: secs, fps: 30, w, h: hh, onProgress: f => { const p = Math.round(f * 10) * 10; if (p !== last) { last = p; toast(`Making the video… ${p}%`, 60000); } } } as any);
+    toast(out.ext === 'mp4' ? 'Video ready (MP4)' : 'Video ready (WebM — this browser cannot make MP4)'); await shareOrDownload(out.blob, fileBase() + '-flythrough.' + out.ext);
+  } catch (e: any) { toast('Could not make the video: ' + (e?.message || e)); }
+}
 // ---------- pool screen cage on a drawn area ----------
 async function cageMenu(id: string) {
   const r0 = store.p.rooms.find(r => r.id === id); if (!r0) return; const had = !!(r0 as any).cage; const c: CageCfg = { ...CAGE_DEFAULT, ...((r0 as any).cage || {}) };
@@ -1440,7 +1453,7 @@ installBtn.addEventListener('click', installApp);
 
 (window as any).__p3d = { catalog: { CATALOG, OPENINGS, MATS, HEADERS, groupOf }, openCatalog, addAllHeaders, setViewSkin, tierChips,
   catCheck: async () => { const m = await import('./thumbs'); const bad: string[] = []; let meshes = 0; for (const k of [...OPENINGS.map(o => o.key), ...CATALOG.map(c => c.key)]) { try { const g = m.modelFor(k); if (!g) { bad.push(k + ':none'); continue; } let n = 0; g.traverse((x: any) => { if (x.isMesh) n++; }); meshes += n; const T = await import('three'); const b = new T.Box3().setFromObject(g); const sz = b.getSize(new T.Vector3()); if (!n || b.isEmpty() || !(sz.x > 0 && sz.y >= 0 && sz.z > 0) || ![sz.x, sz.y, sz.z].every(Number.isFinite)) bad.push(k + ':empty'); } catch (e: any) { bad.push(k + ':' + e.message); } } return { n: OPENINGS.length + CATALOG.length, meshes, bad }; },
-  proposalPdf: async () => { const b = await exportPDF(null, true); const u8 = new Uint8Array(await b.arrayBuffer()); let s = ''; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode(...u8.subarray(i, i + 8192)); return btoa(s); }, contractMenu, priceBookMenu, cageMenu, sizeDialog, parseSize3, roofMenu,
+  proposalPdf: async () => { const b = await exportPDF(null, true); const u8 = new Uint8Array(await b.arrayBuffer()); let s = ''; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode(...u8.subarray(i, i + 8192)); return btoa(s); }, contractMenu, priceBookMenu, cageMenu, videoMenu, recordVideo: async (o: any, force?: any) => { const r = await recordVideo(o, force); const u8 = new Uint8Array(await r.blob.arrayBuffer()); let s = ''; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode(...u8.subarray(i, i + 8192)); return { ext: r.ext, how: r.how, size: u8.length, b64: btoa(s) }; }, sizeDialog, parseSize3, roofMenu,
   review: () => review, warmOcr, upload: uploadFiles, poolPreset, setbackIssues, store, plan, v3, photo, addRect, setView, takeoff, setbacks, shareUrl, permit: async () => shareOrDownload(await exportPermitPDF(), fileBase() + '-permit.pdf') };
 boot();
 window.addEventListener('beforeunload', () => { if (store.dirty && !store.readOnly) saveNow(); });
