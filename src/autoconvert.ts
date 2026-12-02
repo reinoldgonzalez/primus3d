@@ -584,6 +584,8 @@ export async function analyze(img: CanvasImageSource & { width: number; height: 
   // 7) classify door gaps (swing arc beside the gap?)
   const dens = (x0: number, y0: number, x1: number, y1: number) => { let n = 0, on = 0; for (let y = Math.max(0, y0 | 0); y < Math.min(H, y1); y += 1) for (let x = Math.max(0, x0 | 0); x < Math.min(W, x1); x += 1) { n++; on += D[y * W + x]; } return n ? on / n : 0; };
   const dOps: DOpening[] = []; const dWalls: DWall[] = [];
+  // measured, high-res drawings: insist on a drawn swing arc (dimension-line gaps, beams and window gaps have none). Small/unscaled images keep the ink-density test.
+  const arcMode = scaleFrom !== 'guess' && px(32 * IN) >= 36;
   for (const L of lines) {
     const wi = dWalls.length; const A = L.o === 'h' ? { x: L.a, y: L.c } : { x: L.c, y: L.a }, B = L.o === 'h' ? { x: L.b, y: L.c } : { x: L.c, y: L.b };
     dWalls.push({ a: A, b: B, t: L.t, ext: L.ext });
@@ -594,11 +596,22 @@ export async function analyze(img: CanvasImageSource & { width: number; height: 
         // side +n (n = (-d.y, d.x)): for h walls d=(1,0) → n=(0,1) (down); for v walls d=(0,1) → n=(-1,0) (left)
         const sideP = L.o === 'h' ? dens(op.a, L.c + ht, op.b, L.c + ht + r) : dens(L.c - ht - r, op.a, L.c - ht, op.b);
         const sideN = L.o === 'h' ? dens(op.a, L.c - ht - r, op.b, L.c - ht) : dens(L.c + ht, op.a, L.c + ht + r, op.b);
-        const swing = Math.max(sideP, sideN) > 0.012; flip = sideN > sideP;
+        // a real swing door draws a quarter arc (radius ≈ gap width) from a hinge at one end, or two half-width arcs (french/double).
+        // Dimension-line gaps, dashed beams and window gaps in exterior walls have ink nearby but no arc.
+        const P0 = (u: number, v: number) => L.o === 'h' ? { x: u, y: L.c + v } : { x: L.c - v, y: u }; // u along the wall, v off it (+ = side P)
+        const near = (x: number, y: number) => { for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (at(x + dx, y + dy)) return 1; return 0; };
+        // best single radius: a true arc stays on one circle; crossing straight lines and text don't
+        const arc = (hu: number, sgn: number, toward: number, R: number) => { let best = 0; for (let rr = R * 0.8; rr <= R * 1.06; rr += 1.5) { let hit = 0, n = 0;
+            for (let th = 15; th <= 75; th += 4) { n++; const q = P0(hu + toward * rr * Math.cos(th * Math.PI / 180), sgn * (ht + rr * Math.sin(th * Math.PI / 180))); hit += near(q.x, q.y); }
+            best = Math.max(best, hit / n); } return best; };
+        let bestA = 0, bestS = 1, bestH = 0; for (const sg of [1, -1]) for (const [hu, tw] of [[op.a, 1], [op.b, -1]] as const) { const sc = arc(hu, sg, tw, w); if (sc > bestA) { bestA = sc; bestS = sg; bestH = tw; } }
+        let dbl = 0; for (const sg of [1, -1]) dbl = Math.max(dbl, Math.min(arc(op.a, sg, 1, w / 2), arc(op.b, sg, -1, w / 2)));
+        const swing = arcMode ? bestA >= 0.75 || dbl >= 0.75 : Math.max(sideP, sideN) > 0.012; flip = arcMode && swing && bestA >= dbl ? bestS < 0 : sideN > sideP;
+        (globalThis as any).__p3dArc?.push({ o: L.o, c: L.c | 0, a: op.a | 0, b: op.b | 0, arc: +bestA.toFixed(2), dbl: +dbl.toFixed(2), old: +Math.max(sideP, sideN).toFixed(3) });
         if (swing) {
           const sgn = flip ? -1 : 1; const leaf = (s: number) => L.o === 'h' ? dens(s - 2, L.c + sgn * ht + (sgn > 0 ? 0 : -r), s + 3, L.c + sgn * ht + (sgn > 0 ? r : 0)) : dens(L.c - sgn * ht + (sgn > 0 ? -r : 0), s - 2, L.c - sgn * ht + (sgn > 0 ? 0 : r), s + 3);
-          hingeRight = leaf(op.b) > leaf(op.a);
-          const ft = w * mpp / FT; if (L.ext && ft >= 7.5) { kind = 'slider' as any; style = ''; } else if (ft > 4.6) style = 'french'; else style = L.ext ? 'exterior' : 'interior';
+          hingeRight = arcMode && bestA >= dbl ? bestH < 0 : leaf(op.b) > leaf(op.a);
+          const ft = w * mpp / FT; if (L.ext && ft >= 7.5) { kind = 'slider' as any; style = ''; } else if (ft > 4.6 || (arcMode && dbl >= 0.75 && dbl > bestA)) style = 'french'; else style = L.ext ? 'exterior' : 'interior';
         } else { const ft = w * mpp / FT; if (L.ext && ft >= 7.5) style = 'garage'; else { kind = 'opening'; style = 'opening'; } }
       }
       dOps.push({ wall: wi, at: (mid - L.a) / k, w: w / k, kind, style, flip, hingeRight, ...(op.syn ? { syn: true } : {}) } as any);
@@ -670,6 +683,11 @@ export async function analyze(img: CanvasImageSource & { width: number; height: 
     if (found.length && /shelving|sheving/i.test(found.map(f => f.txt).join(' ')) && !name) name = 'Closet';
     r.name = name;
   }
+  // a wide arc-less gap only stays a garage door when it opens a room named Garage (or one we called Garage above); the rest are cased openings
+  if (arcMode) { const gar = dRooms.filter(r => /garage/i.test(r.name || '')).map(r => { const xs = r.pts.map(q => q.x), ys = r.pts.map(q => q.y); return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) }; });
+    for (const o of roomOps) { const d0 = dOps[o.idx]; if (d0.style !== 'garage') continue;
+      const ok = o.w * mpp * k >= 8 * FT && gar.some(b => o.p.x >= b.x0 - 2 * o.t && o.p.x <= b.x1 + 2 * o.t && o.p.y >= b.y0 - 2 * o.t && o.p.y <= b.y1 + 2 * o.t);
+      if (!ok) { d0.kind = 'opening'; d0.style = 'opening'; } } }
   // scale from room-size labels ("BEDROOM 12'0" X 14'0"") when no dimension line gave it
   if (scaleFrom === 'guess' && !opts.forceMpp) {
     const cand: { r: number; txt: string }[] = [];
