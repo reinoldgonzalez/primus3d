@@ -18,7 +18,7 @@ let roof3d: typeof import('./roof3d') | null = null; let roofLoading = false;
 export class View3D {
   renderer: THREE.WebGLRenderer; scene = new THREE.Scene(); camera: THREE.PerspectiveCamera;
   controls: OrbitControls; labels: CSS2DRenderer;
-  model = new THREE.Group(); scanHolder = new THREE.Group(); scanObj: THREE.Object3D | null = null; scanKey = ''; marks = new THREE.Group();
+  model = new THREE.Group(); handles = new THREE.Group(); scanHolder = new THREE.Group(); scanObj: THREE.Object3D | null = null; scanKey = ''; marks = new THREE.Group();
   mode: Mode3D = 'orbit'; lowWalls = false; tool: Tool3D = 'select'; active = false; showCeilings = false; showDims = true; cutScan = false; showHeaders = true; presenting = false; showRoof = false;
   private ray = new THREE.Raycaster(); needsBuild = true; private pendA: THREE.Vector3 | null = null;
   // walk state
@@ -41,7 +41,7 @@ export class View3D {
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: '#cfd6c4', roughness: 1 }));
     ground.rotation.x = -Math.PI / 2; ground.position.y = -0.005; ground.name = 'ground'; this.scene.add(ground); this.ground = ground;
     const grid = new THREE.GridHelper(200, 200 / 0.3048 | 0, 0xb7bfae, 0xc5ccbb); (grid.material as any).opacity = 0.35; (grid.material as any).transparent = true; grid.position.y = -0.003; this.scene.add(grid); this.grid = grid;
-    this.scene.add(this.model, this.scanHolder, this.marks);
+    this.scene.add(this.model, this.scanHolder, this.marks, this.handles);
     store.on(w => { if (w !== 'select') this.needsBuild = true; else this.highlight(); });
     new ResizeObserver(() => this.resize()).observe(host);
     const el = this.renderer.domElement;
@@ -107,7 +107,21 @@ export class View3D {
     }
     this.highlight(); this.syncScan(); this.onBuilt?.();
   }
+  /** 3D resize handles on the selected item: width (along its length), depth, and a height knob on top. Opposite side stays put. */
+  syncHandles() {
+    disposeGroup(this.handles); this.handles.clear(); const s = store.sel;
+    if (!s || s.kind !== 'object' || this.mode === 'walk' || this.presenting || this.tool !== 'select') return;
+    const o = store.p.objects.find(q => q.id === s.id); if (!o || o.locked) return;
+    const c = Math.cos(o.rot), sn = Math.sin(o.rot); const y = o.elev + Math.max(0.05, o.h / 2); const r = Math.max(0.07, Math.min(0.16, Math.max(o.w, o.d) * 0.06));
+    const mk = (k: 'w' | 'd' | 'h', x: number, yy: number, z: number, col: string) => { const m = new THREE.Mesh(k === 'h' ? new THREE.ConeGeometry(r, r * 2, 16) : new THREE.SphereGeometry(r, 16, 12), new THREE.MeshBasicMaterial({ color: col, depthTest: false, transparent: true, opacity: 0.95 }));
+      m.position.set(x, yy, z); m.renderOrder = 20; m.userData = { handle: k, id: o.id }; this.handles.add(m); };
+    mk('w', o.x + (o.w / 2) * c, y, o.y + (o.w / 2) * sn, '#f76707');
+    mk('d', o.x - (o.d / 2) * sn, y, o.y + (o.d / 2) * c, '#f76707');
+    mk('h', o.x, o.elev + o.h + r * 1.4, o.y, '#1c7ed6');
+    const l = lbl(`${fmtLen(o.w, { short: true })} × ${fmtLen(o.d, { short: true })} × ${fmtLen(o.h, { short: true })} h`, o.x, o.elev + o.h + r * 3.2, o.y, 'dim hsz'); this.handles.add(l);
+  }
   highlight() {
+    this.syncHandles();
     const s = store.sel;
     this.model.traverse((m: any) => {
       if (!m.isMesh || !m.userData?.kind) return; const on = !!s && (m.userData.id === s.id);
@@ -216,6 +230,14 @@ export class View3D {
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t: performance.now() });
     if (this.pointers.size > 1) { this.cancelDrag(); return; }
     if (this.mode === 'walk') { this.renderer.domElement.setPointerCapture(e.pointerId); return; }
+    if (e.button === 0 && this.tool === 'select' && this.handles.children.length) {
+      this.ray.setFromCamera(this.ndc(e), this.camera); const hh = this.ray.intersectObjects(this.handles.children.filter((m: any) => m.isMesh), false)[0];
+      if (hh) { const k = hh.object.userData.handle; const o = store.p.objects.find(q => q.id === hh.object.userData.id); if (o) {
+        this.controls.enabled = false; this.renderer.domElement.setPointerCapture(e.pointerId);
+        const n = k === 'h' ? this.camera.getWorldDirection(new THREE.Vector3()).setY(0).normalize().negate() : new THREE.Vector3(0, 1, 0);
+        const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(n, hh.object.position.clone());
+        this.drag = { id: o.id, kind: 'resize', k, plane, o0: { x: o.x, y: o.y, w: o.w, d: o.d, h: o.h }, started: false }; return; } }
+    }
     if (e.button === 0 && this.tool === 'select' && store.sel && ['object', 'wall', 'opening'].includes(store.sel.kind)) {
       const hits = this.pick(e, [this.model]); const h = hits.find(h => h.object.userData?.kind);
       if (h && h.object.userData.id === store.sel.id) {
@@ -234,6 +256,15 @@ export class View3D {
     const pt = this.pointers.get(e.pointerId); if (!pt) return; const dx = e.clientX - pt.x, dy = e.clientY - pt.y; pt.x = e.clientX; pt.y = e.clientY;
     if (this.mode === 'walk') { this.yaw -= dx * 0.005; this.pitch = Math.max(-1.3, Math.min(1.3, this.pitch - dy * 0.005)); return; }
     if (!this.drag) return;
+    if (this.drag.kind === 'resize') { this.ray.setFromCamera(this.ndc(e), this.camera); const q = this.ray.ray.intersectPlane(this.drag.plane, new THREE.Vector3()); if (!q) return;
+      if (!this.drag.started) { this.drag.started = true; store.begin(); }
+      const o = store.p.objects.find(x => x.id === this.drag.id); if (!o) return; const o0 = this.drag.o0; const IN = 0.0254; const rd = (v: number) => Math.max(IN, Math.round(v / IN) * IN);
+      if (this.drag.k === 'h') o.h = rd(q.y - o.elev);
+      else { const c = Math.cos(o.rot), sn = Math.sin(o.rot); const isW = this.drag.k === 'w';
+        const ax = o0.x - (isW ? o0.w / 2 * c : -o0.d / 2 * sn), ay = o0.y - (isW ? o0.w / 2 * sn : o0.d / 2 * c); // far edge
+        const len = isW ? rd((q.x - ax) * c + (q.z - ay) * sn) : rd(-(q.x - ax) * sn + (q.z - ay) * c);
+        if (isW) { o.w = len; o.x = ax + len / 2 * c; o.y = ay + len / 2 * sn; } else { o.d = len; o.x = ax - len / 2 * sn; o.y = ay + len / 2 * c; } }
+      store.emit('live'); return; }
     this.ray.setFromCamera(this.ndc(e), this.camera); const p = this.ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3()); if (!p) return;
     if (!this.drag.started) { this.drag.started = true; store.begin(); }
     const ddx = p.x - this.drag.last.x, ddz = p.z - this.drag.last.z; this.drag.last.copy(p); const P = store.p;
