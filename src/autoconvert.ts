@@ -69,7 +69,7 @@ export function cropPage(src: HTMLCanvasElement): { cv: HTMLCanvasElement; notes
   // only when what is cut off really is app chrome (grey/dark bars), not part of a drawing
   let cw = 0, cn = 0; for (let y = 0; y < H; y++) if (y < y0 || y >= y1) { cw += wr[y] / W; cn++; } for (let x = 0; x < W; x++) if (x < x0 || x >= x1) { cw += wc[x] / H; cn++; }
   if (!cn || cw / cn > 0.3) return { cv: src, notes };
-  const out = document.createElement('canvas'); out.width = x1 - x0; out.height = y1 - y0; out.getContext('2d', { willReadFrequently: true })!.drawImage(src, x0, y0, out.width, out.height, 0, 0, out.width, out.height);
+  const out = document.createElement('canvas'); out.width = x1 - x0; out.height = y1 - y0; out.getContext('2d')!.drawImage(src, x0, y0, out.width, out.height, 0, 0, out.width, out.height);
   notes.push('screen/app borders removed'); return { cv: out, notes, off: { x: x0, y: y0 } };
 }
 /** Phone screenshots and full sheets: keep only the drawing (drops app toolbars, thumbnails, title blocks, notes, tables).
@@ -238,7 +238,7 @@ function dimsFromWords(words: OcrWord[]): DDim[] {
 
 /** White-out long lines and walls so the text reader only sees text (big accuracy gain on drawings). */
 function cleanForOcr(cv: HTMLCanvasElement, D: Uint8Array, segs: Seg[], W: number, H: number, Lmin: number) {
-  const out = document.createElement('canvas'); out.width = W; out.height = H; const c = out.getContext('2d', { willReadFrequently: true })!; c.drawImage(cv, 0, 0);
+  const out = document.createElement('canvas'); out.width = W; out.height = H; const c = out.getContext('2d')!; c.drawImage(cv, 0, 0);
   const id = c.getImageData(0, 0, W, H); const kill = new Uint8Array(W * H); const L = Math.round(Lmin * 2.2);
   for (let y = 0; y < H; y++) { let s = -1; for (let x = 0; x <= W; x++) { const on = x < W && D[y * W + x]; if (on && s < 0) s = x; else if (!on && s >= 0) { if (x - s >= L) for (let q = s; q < x; q++) kill[y * W + q] = 1; s = -1; } } }
   for (let x = 0; x < W; x++) { let s = -1; for (let y = 0; y <= H; y++) { const on = y < H && D[y * W + x]; if (on && s < 0) s = y; else if (!on && s >= 0) { if (y - s >= L) for (let q = s; q < y; q++) kill[q * W + x] = 1; s = -1; } } }
@@ -353,7 +353,7 @@ async function readDimItems(src: HTMLCanvasElement, its: TItem[], say?: (s: stri
       if (cx + w > PW - 20) { rows.push([]); cx = 20; } rows[rows.length - 1].push({ it, x: cx, w, s, pad }); cx += w + GX; }
     for (let ri = 0; ri < rows.length; ri++) { const row = rows[ri]; if (!row.length) continue; say?.(`Reading dimensions ${ri + 1}/${rows.length}…`);
       const RH = Math.round(Math.max(...row.map(q => ((q.it.v ? q.it.x1 - q.it.x0 : q.it.y1 - q.it.y0) + 1 + 2 * q.pad) * q.s)) + 24);
-      const cv = document.createElement('canvas'); cv.width = PW; cv.height = RH; const c = cv.getContext('2d', { willReadFrequently: true })!; c.fillStyle = '#fff'; c.fillRect(0, 0, PW, RH); c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high';
+      const cv = document.createElement('canvas'); cv.width = PW; cv.height = RH; const c = cv.getContext('2d')!; c.fillStyle = '#fff'; c.fillRect(0, 0, PW, RH); c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high';
       for (const q of row) { const it = q.it; const sx = it.x0 - q.pad, sy = it.y0 - q.pad, sw = it.x1 - it.x0 + 1 + 2 * q.pad, sh = it.y1 - it.y0 + 1 + 2 * q.pad;
         c.save(); c.translate(q.x + q.w / 2, RH / 2); if (it.v) c.rotate(Math.PI / 2 * (it.rot || -1)); c.drawImage(src, sx, sy, sw, sh, -sw * q.s / 2, -sh * q.s / 2, sw * q.s, sh * q.s); c.restore(); }
       const R = await ocrWith(cv, { tessedit_pageseg_mode: '7', user_defined_dpi: '300', tessedit_char_whitelist: wl ? "0123456789'\"-/ " : '' });
@@ -372,7 +372,7 @@ export async function ppTextItems(src: HTMLCanvasElement, items: TItem[], say?: 
   for (const it of list) {
     if (++i % 40 === 0) { say?.(`Reading labels and dimensions ${Math.round(i / list.length * 100)}%`); await new Promise(r => setTimeout(r, 0)); }
     const pad = Math.round(0.3 * it.ch + 2); const sx = it.x0 - pad, sy = it.y0 - pad, sw = it.x1 - it.x0 + 1 + 2 * pad, sh = it.y1 - it.y0 + 1 + 2 * pad;
-    const crop = (rot: 0 | 1 | -1 | 2) => { const q = rot === 1 || rot === -1; const c = document.createElement('canvas'); const s = Math.max(1, 64 / (q ? sw : sh)); c.width = Math.round((q ? sh : sw) * s); c.height = Math.round((q ? sw : sh) * s); const x = c.getContext('2d', { willReadFrequently: true })!; x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.imageSmoothingQuality = 'high';
+    const crop = (rot: 0 | 1 | -1 | 2) => { const q = rot === 1 || rot === -1; const c = document.createElement('canvas'); const s = Math.max(1, 64 / (q ? sw : sh)); c.width = Math.round((q ? sh : sw) * s); c.height = Math.round((q ? sw : sh) * s); const x = c.getContext('2d')!; x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.imageSmoothingQuality = 'high';
       x.translate(c.width / 2, c.height / 2); if (rot) x.rotate(rot * Math.PI / 2); x.drawImage(src, sx * f, sy * f, sw * f, sh * f, -sw * s / 2, -sh * s / 2, sw * s, sh * s); return c; };
     let r: PPRead, rot: 0 | 1 | -1 = 0;
     if (it.v) { const a = await ppRead(crop(-1)), b = await ppRead(crop(1)); const sc = (q: PPRead) => q.conf * Math.min(1, q.text.length / 3) + (parseDimLoose(q.text).length ? 15 : 0); [r, rot] = sc(a) >= sc(b) ? [a, -1] : [b, 1]; it.rot = rot as 1 | -1; }
@@ -734,7 +734,7 @@ export function deskew(src: HTMLCanvasElement): { cv: HTMLCanvasElement; deg: nu
   let best = 0, bs = score(0); for (let d = -12; d <= 12; d += 0.5) { const v = score(d); if (v > bs * 1.0001) { bs = v; best = d; } }
   for (let d = best - 0.4; d <= best + 0.4; d += 0.1) { const v = score(d); if (v > bs) { bs = v; best = d; } }
   if (Math.abs(best) < 0.25) return { cv: src, deg: 0 };
-  const a = -best * Math.PI / 180; const out = document.createElement('canvas'); out.width = src.width; out.height = src.height; const c = out.getContext('2d', { willReadFrequently: true })!;
+  const a = -best * Math.PI / 180; const out = document.createElement('canvas'); out.width = src.width; out.height = src.height; const c = out.getContext('2d')!;
   c.fillStyle = '#fff'; c.fillRect(0, 0, out.width, out.height); c.translate(out.width / 2, out.height / 2); c.rotate(a); c.drawImage(src, -src.width / 2, -src.height / 2);
   return { cv: out, deg: best };
 }
@@ -758,7 +758,7 @@ export async function readAreaTable(page: HTMLCanvasElement, skip: { x: number; 
   const W = page.width, H = page.height; const sb = skip || { x: 0, y: 0, w: 0, h: 0 };
   const regs = skip ? [[0, sb.y + sb.h, W, H - sb.y - sb.h], [sb.x + sb.w, 0, W - sb.x - sb.w, H], [0, 0, W, sb.y], [0, 0, sb.x, H]].filter(r => r[2] > 40 && r[3] > 40) : [[0, 0, W, H]];
   const words: OcrWord[] = [];
-  for (const [x0, y0, w, h] of regs) { const sc = Math.min(4, 4000 / Math.max(w, h)); const c = document.createElement('canvas'); c.width = Math.round(w * sc); c.height = Math.round(h * sc); const x = c.getContext('2d', { willReadFrequently: true })!; x.imageSmoothingQuality = 'high'; x.drawImage(page, x0, y0, w, h, 0, 0, c.width, c.height);
+  for (const [x0, y0, w, h] of regs) { const sc = Math.min(4, 4000 / Math.max(w, h)); const c = document.createElement('canvas'); c.width = Math.round(w * sc); c.height = Math.round(h * sc); const x = c.getContext('2d')!; x.imageSmoothingQuality = 'high'; x.drawImage(page, x0, y0, w, h, 0, 0, c.width, c.height);
     let ws: OcrWord[] = [];
     if (!(globalThis as any).__p3dNoPP && await ppReady().catch(() => false)) { const g = grayOf(c); const ti = findTextItems(g, Math.min(225, Math.max(200, otsu(g) + 40)), c.width, c.height); if (ti.items.length) ws = await ppTextItems(c, ti.items, onProgress, 400); }
     if (ws.length < 3) ws = await ocr(c, onProgress); const base = words.length ? Math.max(...words.map(q => q.line)) + 1 : 0; ws.forEach(q => words.push({ ...q, line: q.line + base, reg: regs.findIndex(r2 => r2[0] === x0 && r2[1] === y0 && r2[2] === w && r2[3] === h) } as any)); }

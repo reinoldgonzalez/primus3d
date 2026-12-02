@@ -201,3 +201,23 @@ export function visibleProject(P: Project): Project {
   const walls = P.walls.filter(w => !w.hidden); const ids = new Set(walls.map(w => w.id));
   return { ...P, walls, openings: P.openings.filter(o => !o.hidden && ids.has(o.wallId)), rooms: P.rooms.filter(r => !r.hidden), objects: P.objects.filter(o => !o.hidden) };
 }
+
+/** Join straight walls that meet end to end with nothing else at the joint (an over-split run becomes one wall). Openings keep their spot. Returns how many joins were made. */
+export function mergeCollinearWalls(p: Project, only?: Set<string>): number {
+  const E = 0.03; let n = 0; const D = (a: Pt, b: Pt) => Math.hypot(a.x - b.x, a.y - b.y);
+  for (let again = true; again;) { again = false;
+    outer: for (const w1 of p.walls) { if (w1.hidden || (only && !only.has(w1.id))) continue;
+      for (const w2 of p.walls) { if (w2 === w1 || w2.hidden || (only && !only.has(w2.id)) || Math.abs(w1.thickness - w2.thickness) > 0.01 || Math.abs(w1.height - w2.height) > 0.01) continue;
+        let J: Pt | null = null, f1: Pt | null = null, f2: Pt | null = null;
+        for (const [j1, o1] of [[w1.a, w1.b], [w1.b, w1.a]]) for (const [j2, o2] of [[w2.a, w2.b], [w2.b, w2.a]]) if (!J && D(j1, j2) < E) { J = j1; f1 = o1; f2 = o2; }
+        if (!J || !f1 || !f2) continue; const L1 = D(J, f1), L2 = D(J, f2); if (L1 < 0.01 || L2 < 0.01) continue;
+        const u1 = { x: (f1.x - J.x) / L1, y: (f1.y - J.y) / L1 }, u2 = { x: (f2.x - J.x) / L2, y: (f2.y - J.y) / L2 };
+        if (u1.x * u2.x + u1.y * u2.y > -0.9995) continue; // must point in opposite directions (straight through)
+        const busy = p.walls.some(w => w !== w1 && w !== w2 && !w.hidden && (D(w.a, J!) < E + w1.thickness / 2 || D(w.b, J!) < E + w1.thickness / 2 || projectOnSeg(J!, w.a, w.b).d < w.thickness / 2 + E));
+        if (busy) continue;
+        const pos = new Map<string, Pt>(); for (const o of p.openings) if (o.wallId === w1.id || o.wallId === w2.id) { const w = o.wallId === w1.id ? w1 : w2; pos.set(o.id, pointOnWall(w, o.t)); }
+        const a = { ...f1 }, b = { ...f2 }; w1.a = a; w1.b = b; const L = D(a, b);
+        for (const o of p.openings) { const q = pos.get(o.id); if (!q) continue; o.wallId = w1.id; o.t = Math.max(o.width / 2, Math.min(L - o.width / 2, D(a, q))); }
+        p.walls = p.walls.filter(w => w !== w2); n++; again = true; break outer; } } }
+  return n;
+}

@@ -1,5 +1,5 @@
 import './style.css';
-import { store, setViewSkin, DEFAULT_OPTIONS, newProject, uid, Pt, Wall, Room, Obj, Project, dist, wallLen, wallAngle, wallDir, polyArea, polyPerimeter, roomOutline, FLOORS, findSel, migrate, ScanRef } from './model';
+import { store, setViewSkin, DEFAULT_OPTIONS, newProject, uid, Pt, Wall, Room, Obj, Project, dist, wallLen, wallAngle, wallDir, polyArea, polyPerimeter, roomOutline, FLOORS, findSel, mergeCollinearWalls, migrate, ScanRef } from './model';
 import { PlanView, Tool, findEnclosure } from './plan';
 import { View3D } from './view3d';
 import { PhotoView, PHOTO_MATS, PHOTO_SPRITES } from './photo';
@@ -214,7 +214,7 @@ function renderCtx() {
   if (s.kind === 'object') { B('⟳', 'Rotate', () => store.mutate(() => { it.rot = (it.rot + Math.PI / 2) % (Math.PI * 2); })); B('⧉', 'Copy', () => duplicate()); B('🎨', 'Color', () => openSheet('props', 'color')); }
   if (s.kind === 'room') { B('⧉', 'Copy', () => duplicate()); B('🎨', 'Material', () => openSheet('props', 'mat')); }
   if (s.kind === 'opening') { B('⇋', 'Flip', () => store.mutate(() => { it.flip = !it.flip; })); B('⇆', 'Hinge', () => store.mutate(() => { it.hingeRight = !it.hingeRight; })); }
-  if (s.kind === 'wall') { B('🎨', 'Paint', () => openSheet('props', 'color')); B('➗', 'Split', () => splitWall(it)); }
+  if (s.kind === 'wall') { B('🎨', 'Paint', () => openSheet('props', 'color')); B('➗', 'Split', () => splitWall(it)); B('🔗', 'Join', () => { let k = 0; store.mutate(p => { k = mergeCollinearWalls(p); }); store.select(null); toast(k ? `Joined ${k} straight wall piece${k > 1 ? 's' : ''} that met end to end.` : 'Nothing to join — no straight walls meet end to end without a crossing wall.'); }); }
   if (s.kind !== 'background' && s.kind !== 'scan') B('🗑️', 'Delete', () => deleteSel(), 'danger');
   B('✕', 'Done', () => store.select(null));
 }
@@ -985,6 +985,7 @@ function applyDetection(det: Detection, blob: Blob, w: number, hh: number, name:
       if (o.width >= 7.5 * FT && (nearGarage(w, o.t) || (ext && !garages.length && o.width >= 14 * FT))) { o.style = 'garage'; o.height = 7 * FT; }
       else if (ext) { o.kind = 'slider'; o.style = 'slider'; o.height = Math.max(p.defaults.doorH, 80 * IN); }
       else { o.kind = 'opening'; o.style = 'opening'; } }
+    mergeCollinearWalls(p, new Set(walls.map(w => w.id))); // over-split runs → one wall each
     p.walls.slice(nW0).forEach(w => ids.walls.add(w.id)); p.rooms.slice(nR0).forEach(r => ids.rooms.add(r.id));
   });
   review = { keepBg, ids, det, page: meta.page, pages: meta.pages, needScale: det.scaleFrom === 'guess', scaleWall: det.scaleFrom !== 'ocr' };
