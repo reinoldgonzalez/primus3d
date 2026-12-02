@@ -40,6 +40,13 @@ export function buildCage(r: Room): THREE.Group | null {
     for (let k = 1; k < R.length; k++) { const A = R[k - 1], B = R[k]; for (let i = 0; i < n; i++) { const j = (i + 1) % n; const a0 = P3(A.pts[i], H + A.h), a1 = P3(A.pts[j], H + A.h), b0 = P3(B.pts[i], H + B.h), b1 = P3(B.pts[j], H + B.h); quad(scr, a0, a1, b1, b0); segs.push([a0, b0, T], [b0, b1, T]); } }
     const top = R[R.length - 1]; if (Math.abs(area(top.pts)) > 0.05) polyTris(scr, top.pts, () => H + top.h);
   }
+  // screen door: longest straight side, framed leaf with handle and closer, set just outside the screen line
+  { let bi = 0, bl = 0; for (let i = 0; i < n; i++) { const a = pts[i], b = pts[(i + 1) % n]; const L = Math.hypot(b.x - a.x, b.y - a.y); if (L > bl) { bl = L; bi = i; } }
+    const a = pts[bi], b = pts[(bi + 1) % n]; if (bl > 1.2) { const dx = (b.x - a.x) / bl, dy = (b.y - a.y) / bl; const nx = dy, ny = -dx; // outward for CCW
+      const w = 0.9144, dh = 2.0, c0 = bl * 0.3; const at = (u: number, y: number, o = 0.04) => new THREE.Vector3(a.x + dx * u + nx * o, y, a.y + dy * u + ny * o);
+      const D: [V, V, number][] = [[at(c0, 0.02), at(c0, dh), 0.05], [at(c0 + w, 0.02), at(c0 + w, dh), 0.05], [at(c0, dh), at(c0 + w, dh), 0.05], [at(c0, 0.02), at(c0 + w, 0.02), 0.05], [at(c0, dh * 0.45), at(c0 + w, dh * 0.45), 0.04]];
+      g.add(members(D, '#2b3138', r.id)); g.add(members([[at(c0 + w * 0.88, 0.95, 0.09), at(c0 + w * 0.88, 1.1, 0.09), 0.04]], '#c9a227', r.id)); // handle
+      g.add(members([[at(c0 + 0.12, dh - 0.12, 0.07), at(c0 + w * 0.55, dh - 0.02, 0.07), 0.035]], '#6b7280', r.id)); } } // closer arm
   g.add(tris(scr, SCREEN)); g.add(members(segs, cfg.color, r.id));
   return g;
 }

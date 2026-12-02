@@ -5,6 +5,8 @@ import { store, visibleProject, Pt, Wall, Opening, Obj, Project, uid, dist, wall
 import { fmtLen, fmtArea, getUnits, FT, IN } from './units';
 import { OPENING_BY_KEY, HEADER_BY_KEY, headerLen, syncSizeName } from './catalog';
 import { poolOutline, offsetOutline } from './outline';
+import { roofPlanShape } from './roof';
+import { cageCfg, cagePosts } from './cage';
 
 export type Tool = 'select' | 'wall' | 'room' | 'door' | 'window' | 'opening' | 'slider' | 'object' | 'measure' | 'calibrate' | 'pan';
 export interface PlanHooks {
@@ -475,7 +477,8 @@ function drawScaleBar(c: CanvasRenderingContext2D, v: ViewXf, w: number, h: numb
   c.font = '600 11px system-ui, sans-serif'; c.fillStyle = '#333'; c.fillText(fmtLen(L, { short: true }), x + px + 6, y + 2); c.restore();
 }
 
-export interface DrawOpts { review?: boolean; grid: boolean; dims: boolean; sel: Selection | null; underlay?: Underlay | null; redraw?: () => void; handles?: boolean; print?: boolean; bg?: boolean }
+let roofLoadingPlan = false;
+export interface DrawOpts { roof?: boolean; review?: boolean; grid: boolean; dims: boolean; sel: Selection | null; underlay?: Underlay | null; redraw?: () => void; handles?: boolean; print?: boolean; bg?: boolean }
 
 /** Shared plan renderer (screen + export). */
 export function drawPlan(c: CanvasRenderingContext2D, P0: Project, v: ViewXf, W: number, H: number, o: DrawOpts) { labelsReset();
@@ -581,6 +584,20 @@ export function drawPlan(c: CanvasRenderingContext2D, P0: Project, v: ViewXf, W:
         { const sg = op.flip ? 1 : -1; c.save(); c.translate(ctr.x + n.x * (h + 14 * px) * sg, ctr.y + n.y * (h + 14 * px) * sg); let ang = Math.atan2(d.y, d.x); if (ang > Math.PI / 2 || ang < -Math.PI / 2) ang += Math.PI; c.rotate(ang); c.font = `600 ${10 * px}px system-ui`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillStyle = '#8a5a12'; c.fillText('HDR ' + HEADER_BY_KEY[op.header].name, 0, 0); c.restore(); } }
     }
     if (selWall === w.id && o.handles) for (const q of [w.a, w.b]) { c.fillStyle = '#fff'; c.strokeStyle = '#1c7ed6'; c.lineWidth = 2 * px; c.beginPath(); c.arc(q.x, q.y, 7 * px, 0, 7); c.fill(); c.stroke(); }
+  }
+  // roof (eaves + hips/ridges) and screen cages, dashed overlays so the plan shows what the takeoff includes
+  if (o.roof !== false) {
+    const R = roofPlanShape(P);
+    if (R && !R.ready && o.redraw && !roofLoadingPlan) { roofLoadingPlan = true; import('./roof3d').then(m => { m.computePlanFaces(P); roofLoadingPlan = false; o.redraw?.(); }).catch(() => { roofLoadingPlan = false; }); }
+    if (R) { c.save(); c.strokeStyle = '#b8683a'; c.lineWidth = 1.5 * px; c.setLineDash([7 * px, 4 * px]);
+      for (const e of R.eaves) { c.beginPath(); e.forEach((q, i) => i ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y)); c.closePath(); c.stroke(); }
+      c.setLineDash([]); c.lineWidth = 1 * px; for (const f of R.faces) { c.beginPath(); f.forEach((q, i) => i ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y)); c.closePath(); c.stroke(); }
+      const e0 = R.eaves[0]; let tx = Math.min(...e0.map(q => q.x)), ty = Math.min(...e0.map(q => q.y)); tx = (tx + Math.max(...e0.map(q => q.x))) / 2;
+      c.fillStyle = '#9c4a1a'; c.font = `600 ${11 * px}px system-ui`; c.textAlign = 'center'; c.fillText('\u{1F3E0} ' + R.label, tx, ty - 5 * px); c.restore(); }
+    for (const rm of P.rooms) { const cg = cageCfg(rm); if (!cg) continue; const pts = cagePosts(rm, cg); if (pts.length < 3) continue; c.save(); c.strokeStyle = '#0b7285'; c.lineWidth = 2 * px; c.setLineDash([9 * px, 3 * px, 2 * px, 3 * px]);
+      c.beginPath(); pts.forEach((q, i) => i ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y)); c.closePath(); c.stroke(); c.setLineDash([]); c.fillStyle = '#0b7285';
+      for (const q of pts) c.fillRect(q.x - 2.5 * px, q.y - 2.5 * px, 5 * px, 5 * px);
+      const cx = pts.reduce((a, q) => a + q.x, 0) / pts.length, cy = pts.reduce((a, q) => a + q.y, 0) / pts.length; c.font = `600 ${10 * px}px system-ui`; c.textAlign = 'center'; c.fillText('Screen cage \u00B7 ' + cg.style, cx, cy + 14 * px); c.restore(); }
   }
   // objects
   for (const ob of P.objects) {

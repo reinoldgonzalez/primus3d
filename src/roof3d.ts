@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { SkeletonBuilder } from 'straight-skeleton';
 import { Project, Pt } from './model';
-import { RoofCfg, roofCfg, houseOutlines, offset, area } from './roof';
+import { RoofCfg, roofCfg, houseOutlines, offset, area, roofFacesCache, roofSig } from './roof';
 
 export interface RoofFace { pts: { x: number; y: number; h: number }[]; wall?: boolean }
 /** Roof faces for one outline (heights in meters above the eave). */
@@ -54,3 +54,6 @@ export function buildRoof(P: Project, wallMat?: THREE.Material): THREE.Group | n
     const sg = new THREE.ShapeGeometry(sh); sg.rotateX(Math.PI / 2); const sm = new THREE.Mesh(sg, fascia); sm.position.y = base - fh; sm.userData = { kind: 'roof' }; g.add(sm); }
   return g;
 }
+
+/** Fill the 2D plan's hip/ridge lines without building meshes (used when the roof was never shown in 3D). */
+export function computePlanFaces(P: Project) { const cfg = roofCfg(P); const faces: Pt[][] = []; for (const o of houseOutlines(P)) for (const f of roofFaces(offset(o, cfg.overhang), cfg)) if (!f.wall) faces.push(f.pts.map(q => ({ x: q.x, y: q.y }))); roofFacesCache.sig = roofSig(P); roofFacesCache.faces = faces; }

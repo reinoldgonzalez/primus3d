@@ -69,3 +69,14 @@ export function offset(pts: Pt[], d: number): Pt[] {
 export function roofTakeoff(P: Project) { const cfg = roofCfg(P); const outs = houseOutlines(P); let plan = 0, eave = 0;
   for (const o of outs) { const e = offset(o, cfg.overhang); plan += Math.abs(area(e)); for (let i = 0; i < e.length; i++) { const a = e[i], b = e[(i + 1) % e.length]; eave += Math.hypot(b.x - a.x, b.y - a.y); } }
   const slope = cfg.type === 'flat' ? 1 : Math.sqrt(1 + (cfg.pitch / 12) ** 2); return { plan, sloped: plan * slope, eave, cfg }; }
+
+/** 2D plan overlay data: eave outlines (cached per walls+config) and, once the roof has been built, face edges (hips/ridges). */
+export const roofFacesCache: { sig: string; faces: Pt[][] } = { sig: '', faces: [] };
+export function roofSig(P: Project) { return JSON.stringify([P.walls.filter(w => !w.hidden).map(w => [w.a.x, w.a.y, w.b.x, w.b.y, w.thickness].map(n => Math.round(n * 100))), roofCfg(P)]); }
+let planCache: { sig: string; eaves: Pt[][] } = { sig: '', eaves: [] };
+export function roofPlanShape(P: Project): { eaves: Pt[][]; faces: Pt[][]; label: string; ready: boolean } | null {
+  const raw = (P as any).roof; if (!raw || raw.show === false) return null; const c = roofCfg(P); const sig = roofSig(P);
+  if (planCache.sig !== sig) planCache = { sig, eaves: houseOutlines(P).map(o => offset(o, c.overhang)) };
+  if (!planCache.eaves.length) return null;
+  return { eaves: planCache.eaves, faces: roofFacesCache.sig === sig ? roofFacesCache.faces : [], label: `Roof: ${c.type}${c.type === 'flat' ? '' : ' ' + c.pitch + '/12'}`, ready: roofFacesCache.sig === sig };
+}
