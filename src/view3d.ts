@@ -5,7 +5,7 @@ import { CSS2DRenderer, CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRe
 import { store, visibleProject, Project, Wall, wallLen, wallDir, wallOpenings, FLOORS, dist, projectOnSeg, polyArea, polyCentroid, V3, uid } from './model';
 import { fmtLen, fmtArea } from './units';
 import { loadScanObject } from './importers';
-import { CAT_BY_KEY, MATS } from './catalog';
+import { CAT_BY_KEY, MATS, syncSizeName } from './catalog';
 import { roomOutline } from './model';
 let catalog3d: typeof import('./catalog3d') | null = null; let catalogLoading = false;
 import { type Underlay, assetImage } from './plan';
@@ -267,7 +267,7 @@ export class View3D {
         const ax = o0.x - (isW ? o0.w / 2 * c : -o0.d / 2 * sn), ay = o0.y - (isW ? o0.w / 2 * sn : o0.d / 2 * c); // far edge
         const len = isW ? rd((q.x - ax) * c + (q.z - ay) * sn) : rd(-(q.x - ax) * sn + (q.z - ay) * c);
         if (isW) { o.w = len; o.x = ax + len / 2 * c; o.y = ay + len / 2 * sn; } else { o.d = len; o.x = ax - len / 2 * sn; o.y = ay + len / 2 * c; } }
-      store.emit('live'); return; }
+      syncSizeName(o); store.emit('live'); return; }
     this.ray.setFromCamera(this.ndc(e), this.camera); const p = this.ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3()); if (!p) return;
     if (!this.drag.started) { this.drag.started = true; store.begin(); }
     const ddx = p.x - this.drag.last.x, ddz = p.z - this.drag.last.z; this.drag.last.copy(p); const P = store.p;

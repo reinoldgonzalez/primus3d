@@ -3,7 +3,7 @@ import { drawSite } from './site';
 import { placeLabel, labelsReset } from './labels';
 import { store, visibleProject, Pt, Wall, Opening, Obj, Project, uid, dist, wallLen, wallDir, pointOnWall, projectOnSeg, polyArea, polyCentroid, pointInPoly, objCorners, wallOpenings, FLOORS, OBJECT_PRESETS, Selection, OpeningKind } from './model';
 import { fmtLen, fmtArea, getUnits, FT, IN } from './units';
-import { OPENING_BY_KEY, HEADER_BY_KEY, headerLen } from './catalog';
+import { OPENING_BY_KEY, HEADER_BY_KEY, headerLen, syncSizeName } from './catalog';
 import { poolOutline, offsetOutline } from './outline';
 
 export type Tool = 'select' | 'wall' | 'room' | 'door' | 'window' | 'opening' | 'slider' | 'object' | 'measure' | 'calibrate' | 'pan';
@@ -248,7 +248,7 @@ export class PlanView {
           const ax = o0.x - (k !== -4 ? o0.w / 2 : 0) * c + (k !== -3 ? o0.d / 2 : 0) * sn, ay = o0.y - (k !== -4 ? o0.w / 2 : 0) * sn - (k !== -3 ? o0.d / 2 : 0) * c; // anchor: the far edge/corner
           const lx = (p.x - ax) * c + (p.y - ay) * sn, ly = -(p.x - ax) * sn + (p.y - ay) * c;
           const g = this.snap ? IN : 0; let w2 = k === -4 ? o0.w : Math.max(2 * IN, lx), d2 = k === -3 ? o0.d : Math.max(2 * IN, ly); if (g) { w2 = Math.round(w2 / g) * g; d2 = Math.round(d2 / g) * g; }
-          const cx = (k === -4 ? 0 : w2 / 2), cy = (k === -3 ? 0 : d2 / 2); o.w = w2; o.d = d2; o.x = ax + cx * c - cy * sn; o.y = ay + cx * sn + cy * c;
+          const cx = (k === -4 ? 0 : w2 / 2), cy = (k === -3 ? 0 : d2 / 2); o.w = w2; o.d = d2; o.x = ax + cx * c - cy * sn; o.y = ay + cx * sn + cy * c; syncSizeName(o);
         } else {
           const g = this.snap ? IN : 0; if (!d.data.o0) d.data.o0 = { x: o.x, y: o.y };
           let nx = d.data.o0.x + p.x - d.start.x, ny = d.data.o0.y + p.y - d.start.y; if (g) { nx = Math.round(nx / g) * g; ny = Math.round(ny / g) * g; } o.x = nx; o.y = ny; if (this.snap) this.snapObject(o);

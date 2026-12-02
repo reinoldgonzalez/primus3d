@@ -15,7 +15,7 @@ import { geocodeExact, leeStreetLines, frontFromStreets, setbackIssues, lotFrame
 import { shareUrl, decodeProject, getBiz, setBiz, useLinkBiz } from './share';
 import { exportPNG, exportPDF, shareOrDownload, renderPlanCanvas, exportPermitPDF, download } from './export';
 import { exportDXF } from './dxf';
-import { CATALOG, CATEGORIES, OPENINGS, CAT_BY_KEY, PAINTS, FINISHES, MATS, HEADERS, HEADER_BY_KEY, autoHeader, CAT_GROUPS, groupOf } from './catalog';
+import { CATALOG, CATEGORIES, OPENINGS, CAT_BY_KEY, PAINTS, FINISHES, MATS, HEADERS, HEADER_BY_KEY, autoHeader, CAT_GROUPS, groupOf, syncSizeName } from './catalog';
 import { takeoff, money, cfg, options, optionPrice, priceLists, savePriceList, priceBook, savePriceBook } from './takeoff';
 import { TEMPLATES } from './templates';
 import { $, h, toast, modal, prompt, closeModal, fileBtn, deskWords } from './ui';
@@ -372,7 +372,7 @@ function renderProps() {
     const fin = h('select', { class: 'inp', onchange: (e: any) => M(() => { o.finish = e.target.value; }) }, ...Object.entries(FINISHES).map(([k, f]) => h('option', { value: k, selected: (o.finish || cat?.finish || 'satin') === k }, f.label)));
     sheetShell(o.name,
       row(txtField('Name', o.name, v => M(() => { o.name = v; }))),
-      row(lenField('Width', o.w, v => M(() => { o.w = v; }), 0.01), lenField('Depth', o.d, v => M(() => { o.d = v; }), 0.005), lenField('Height', o.h, v => M(() => { o.h = v; }), 0.005)),
+      row(lenField('Width', o.w, v => M(() => { o.w = v; syncSizeName(o); }), 0.01), lenField('Depth', o.d, v => M(() => { o.d = v; syncSizeName(o); }), 0.005), lenField('Height', o.h, v => M(() => { o.h = v; }), 0.005)),
       row(lenField('Off the floor', o.elev, v => M(() => { o.elev = v; })), numField('Rotation', ((o.rot * 180 / Math.PI) % 360 + 360) % 360, v => M(() => { o.rot = v * Math.PI / 180; }), '°'), h('label', { class: 'field' }, h('span', {}, 'Finish'), fin)),
       CAT_BY_KEY[o.kind]?.shape === 'pool' ? poolFields(o, M) : null,
       matChips(o, M),
@@ -675,7 +675,7 @@ async function sizeDialog(o: Obj, adding = false) {
   if (r !== 'ok') return; const ex = parseSize3(all.value); const w = ex[0] || parseLen(wI.value), d = ex[1] || parseLen(dI.value), hh = ex[2] || parseLen(hI.value); // exact typed values (the boxes show them rounded)
   if (!w || !d || !hh || w <= 0 || d <= 0 || hh <= 0) { toast('Could not read one of the sizes — try like 3\'6" or 42"'); return; }
   const ftn = (v: number) => { const n = v / FT; return Math.abs(n - Math.round(n)) < 0.01 ? String(Math.round(n)) : n.toFixed(1).replace(/\.0$/, ''); };
-  store.mutate(p => { const x = p.objects.find(q => q.id === o.id); if (x) { x.w = w; x.d = d; x.h = hh; if (/\b\d+(\.\d+)?x\d+(\.\d+)?$/.test(x.name)) x.name = x.name.replace(/\b\d+(\.\d+)?x\d+(\.\d+)?$/, `${ftn(Math.min(w, d))}x${ftn(Math.max(w, d))}`); } }); toast(`${o.name}: ${F(w)} × ${F(d)} × ${F(hh)}`);
+  store.mutate(p => { const x = p.objects.find(q => q.id === o.id); if (x) { x.w = w; x.d = d; x.h = hh; if (syncSizeName(x)) { /* renamed from the catalog pattern */ } else if (!CAT_BY_KEY[x.kind] && /\b\d+(\.\d+)?x\d+(\.\d+)?$/.test(x.name)) x.name = x.name.replace(/\b\d+(\.\d+)?x\d+(\.\d+)?$/, `${ftn(Math.min(w, d))}x${ftn(Math.max(w, d))}`); } }); toast(`${o.name}: ${F(w)} × ${F(d)} × ${F(hh)}`);
 }
 /** A pool placed on the lawn gets a 4' paver deck around it (not when it already sits in a patio / deck / outdoor area). */
 function autoDeck(o: Obj) { if (!o || CAT_BY_KEY[o.kind]?.shape !== 'pool') return; const P = store.p;

@@ -561,3 +561,22 @@ export const PAINTS: { name: string; hex: string }[] = [
   { name: 'Iron ore', hex: '#434341' }, { name: 'Terracotta', hex: '#c06a4b' }, { name: 'Butter yellow', hex: '#f1dc9b' }, { name: 'Blush', hex: '#e7c9bf' },
   { name: 'Oak', hex: '#b98a5a' }, { name: 'Walnut', hex: '#6b4a32' }, { name: 'Espresso', hex: '#3e2c22' }, { name: 'Stainless', hex: '#c9ccd0' },
 ];
+
+// ---- names that carry a size ("Pool 14x28 rectangle", 'Base cabinet 36"') follow the item's real size unless the user renamed it ----
+const FT_ = 0.3048, IN_ = 0.0254;
+const numFmt = (n: number) => (Math.abs(n - Math.round(n)) < 0.01 ? String(Math.round(n)) : n.toFixed(1).replace(/\.0$/, ''));
+/** The catalog name with its size tokens rewritten for this size (w, d in meters). Returns the template unchanged when nothing in it is a size. */
+export function sizedName(it: { name: string; w: number; d: number }, w: number, d: number): string {
+  let n = it.name; const near = (a: number, b: number) => Math.abs(a - b) < 0.6;
+  n = n.replace(/(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)(?!\s*[x\d])/i, (m, a, b) => { const A = +a, B = +b;
+    for (const [u, k] of [[FT_, 'ft'], [IN_, 'in']] as const) { if (near(it.w / u, A) && near(it.d / u, B)) return `${numFmt(w / u)}x${numFmt(d / u)}`; if (near(it.d / u, A) && near(it.w / u, B)) return `${numFmt(d / u)}x${numFmt(w / u)}`; void k; }
+    return m; });
+  n = n.replace(/(\d+(?:\.\d+)?)"/g, (m, a) => (near(it.w / IN_, +a) ? numFmt(w / IN_) + '"' : m));
+  n = n.replace(/(\d+(?:\.\d+)?)'(?!\d|\s*x)/g, (m, a) => (near(it.w / FT_, +a) ? numFmt(w / FT_) + "'" : m));
+  return n;
+}
+/** Call after any resize / typed size. Renames only if the current name is still the automatic one. */
+export function syncSizeName(o: { kind: string; name: string; w: number; d: number; [k: string]: any }) {
+  const it = CAT_BY_KEY[o.kind]; if (!it) return false; const auto = o.name === it.name || (o.autoName && o.name === o.autoName); if (!auto) return false;
+  const n = sizedName(it, o.w, o.d); o.autoName = n; if (n === o.name) return false; o.name = n; return true;
+}
