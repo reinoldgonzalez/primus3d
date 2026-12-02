@@ -20,6 +20,18 @@ const DEFAULT_WASTE: Record<string, number> = { pavers: 5, travertine: 7, tile: 
 
 /** Quantities straight from the drawing + the user's own unit prices. No invented prices: everything defaults to $0. */
 export function takeoff(P: Project = store.p) {
+  const snap = (P as any).tk as Line[] | undefined; if (snap?.length) return fromSnapshot(snap); // customer link: the contractor's exact lines
+  return liveTakeoff(P);
+}
+function finish(lines: Line[]) {
+  for (const l of lines) { l.matTotal = l.qty * (1 + l.waste / 100) * l.mat * (1 + l.markup / 100); l.laborTotal = l.qty * l.labor * (1 + l.markup / 100); l.total = l.matTotal + l.laborTotal; l.price = l.mat + l.labor; }
+  const total = lines.reduce((s, l) => s + l.total, 0); const matTotal = lines.reduce((s, l) => s + l.matTotal, 0), laborTotal = lines.reduce((s, l) => s + l.laborTotal, 0);
+  return { lines, total, matTotal, laborTotal };
+}
+function fromSnapshot(snap: Line[]) { const f = finish(snap.map(l => ({ ...l }))); return { ...f, wallLf: 0, floorSf: 0, outdoorSf: 0, curbLf: 0, imperviousSf: 0, footprintSf: 0 }; }
+/** Compact exact copy of the lines for the customer link (so the customer's PDF matches the contractor's to the cent). */
+export function takeoffSnapshot(P: Project): Line[] { return liveTakeoff(P).lines.map(l => ({ key: l.key, label: l.label, qty: l.qty, unit: l.unit, mat: l.mat, labor: l.labor, waste: l.waste, markup: l.markup, note: l.note } as Line)); }
+function liveTakeoff(P: Project) {
   const prices = P.prices || {}; const book = priceBook(); const lc = P.lineCfg || {}; const C = cfg(P); const lines: Line[] = []; const gm = +P.markup || 0;
   const add = (key: string, label: string, qty: number, unit: Unit, note = '', waste0 = 0) => {
     if (!(qty > 0)) return; const ex = lines.find(l => l.key === key);

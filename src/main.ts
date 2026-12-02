@@ -12,7 +12,7 @@ import { blueprintToImageBlob, scanFormat, loadScanObject, parseRoomPlanJSON, de
 import { isPhotoOfPaper, warpQuad, Quad } from './perspective';
 import { warmOcr, analyze, cropPage, prepare, cropToDrawing, readAreaTable, footprintPx, deskew, lineDensity, looksLikePlan, Detection, type OcrWord } from './autoconvert';
 import { geocodeExact, leeStreetLines, frontFromStreets, setbackIssues, lotFrame, leeStreet, SETBACK_DEFAULTS, leeFlood, leeParcel, leeParcelByStrap, leeStrapByAddress, aerialImage, leeBuildings, AERIALS, toLocal, setbacks, edgeName, lotArea } from './site';
-import { shareUrl, decodeProject, getBiz, setBiz } from './share';
+import { shareUrl, decodeProject, getBiz, setBiz, useLinkBiz } from './share';
 import { exportPNG, exportPDF, shareOrDownload, renderPlanCanvas, exportPermitPDF, download } from './export';
 import { exportDXF } from './dxf';
 import { CATALOG, CATEGORIES, OPENINGS, CAT_BY_KEY, PAINTS, FINISHES, MATS, HEADERS, HEADER_BY_KEY, autoHeader, CAT_GROUPS, groupOf } from './catalog';
@@ -1305,7 +1305,7 @@ async function shareLink() {
 }
 async function startViewer(code: string) {
   const p: any = await decodeProject(code); store.load(migrate(p)); store.readOnly = true; document.body.classList.add('viewer');
-  const B = p.biz || getBiz(); ($('#pname') as HTMLElement).textContent = `${p.name || 'Design'} — ${B.name || 'Primus'}`;
+  useLinkBiz(p.biz); const B = getBiz(); ($('#pname') as HTMLElement).textContent = `${p.name || 'Design'} — ${B.name || 'Primus'}`;
   const bar = h('div', { id: 'viewerbar' }, tierChips(p), h('button', { class: 'btn primary', onclick: () => approveModal(p, B) }, '✅ See price & approve'));
   $('#stage').append(bar); fitDirty = true; setView('3d'); renderTotals();
 }
@@ -1405,10 +1405,14 @@ async function contractMenu() {
 }
 // ---------- business info, display ----------
 async function bizMenu() {
-  const B = getBiz(); const f = (k: keyof typeof B, l: string, type = 'text') => { const i = h('input', { class: 'inp', value: B[k], type }) as HTMLInputElement; i.dataset.k = k; return h('label', { class: 'field' }, h('span', {}, l), i); };
-  const body = h('div', {}, f('name', 'Company name'), f('tagline', 'Line under the name'), f('phone', 'Phone (customers approve by text)', 'tel'), f('email', 'Email (customers approve by email)', 'email'), f('license', 'License #'));
+  const B = getBiz(); let logoVal = B.logo || '';
+  const logoField = () => { const prev = h('img', { style: 'max-height:48px;max-width:160px;display:' + (logoVal ? 'block' : 'none'), alt: 'Logo', src: logoVal || '' }) as HTMLImageElement;
+    const file = h('input', { type: 'file', accept: 'image/*', 'aria-label': 'Logo' }) as HTMLInputElement;
+    file.onchange = async () => { const f = file.files?.[0]; if (!f) return; try { const bm = await createImageBitmap(f); const k = Math.min(1, 220 / Math.max(bm.width, bm.height)); const cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(bm.width * k)); cv.height = Math.max(1, Math.round(bm.height * k)); const c = cv.getContext('2d')!; c.fillStyle = '#fff'; c.fillRect(0, 0, cv.width, cv.height); c.drawImage(bm, 0, 0, cv.width, cv.height); logoVal = cv.toDataURL('image/jpeg', 0.8); prev.src = logoVal; prev.style.display = 'block'; } catch { toast('Could not read that image'); } };
+    return h('label', { class: 'field' }, h('span', {}, 'Logo (on proposals and the customer link)'), file, prev, h('button', { class: 'btn', onclick: (e: Event) => { e.preventDefault(); logoVal = ''; prev.style.display = 'none'; } }, 'Remove logo')); }; const f = (k: keyof typeof B, l: string, type = 'text') => { const i = h('input', { class: 'inp', value: B[k], type }) as HTMLInputElement; i.dataset.k = k; return h('label', { class: 'field' }, h('span', {}, l), i); };
+  const body = h('div', {}, f('name', 'Company name'), f('tagline', 'Line under the name'), f('phone', 'Phone (customers approve by text)', 'tel'), f('email', 'Email (customers approve by email)', 'email'), f('license', 'License #'), logoField());
   const r = await modal('Business info', body, [{ label: 'Cancel', value: null }, { label: 'Save', primary: true, value: 'ok' }]); if (r !== 'ok') return;
-  const nb: any = { ...B }; body.querySelectorAll('[data-k]').forEach((i: any) => nb[i.dataset.k] = i.value); setBiz(nb); toast('Saved');
+  const nb: any = { ...B }; body.querySelectorAll('[data-k]').forEach((i: any) => nb[i.dataset.k] = i.value); nb.logo = logoVal; setBiz(nb); toast('Saved');
 }
 /** Text/UI scale: the person's own setting × an automatic boost on big computer screens (1440p / 4K laptops). */
 function deskScale() { if (!document.body.classList.contains('desk')) return 1; const w = window.innerWidth; return w >= 2300 ? 1.3 : w >= 1700 ? 1.12 : 1; }

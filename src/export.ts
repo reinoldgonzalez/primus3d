@@ -38,7 +38,7 @@ export async function exportPDF(underlay: Underlay | null, withBackground: boole
   const PW = doc.internal.pageSize.getWidth(), PH = doc.internal.pageSize.getHeight();
   const { canvas } = renderPlanCanvas(3000, 2000, { withBackground, underlay });
   // title block
-  { const B = getBiz(); doc.setFillColor(31, 41, 51); doc.rect(0, 0, PW, 6, 'F'); doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(232, 89, 12); doc.text((B.name || 'Primus').toUpperCase(), PW - 36, 34, { align: 'right' }); doc.setTextColor(120); doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.text([B.tagline, B.phone, B.email].filter(Boolean).join('  ·  '), PW - 36, 46, { align: 'right' }); doc.setTextColor(0); }
+  { const B = getBiz(); doc.setFillColor(31, 41, 51); doc.rect(0, 0, PW, 6, 'F'); doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(232, 89, 12); if (B.logo) { try { { const ip = doc.getImageProperties(B.logo); const hh = 30, ww = Math.min(110, hh * ip.width / ip.height); doc.addImage(B.logo, 'JPEG', 36, 12, ww, ww * ip.height / ip.width, undefined, 'FAST'); } } catch { /* bad logo */ } } doc.text((B.name || 'Primus').toUpperCase(), PW - 36, 34, { align: 'right' }); doc.setTextColor(120); doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.text([B.tagline, B.phone, B.email].filter(Boolean).join('  ·  '), PW - 36, 46, { align: 'right' }); doc.setTextColor(0); }
   doc.setFont('helvetica', 'bold'); doc.setFontSize(18); doc.text(P.name || 'Floor plan', 36, 40);
   doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(90);
   doc.text([P.client && `Client: ${P.client}`, P.address && `Address: ${P.address}`, `Date: ${new Date().toLocaleDateString()}`].filter(Boolean).join('     '), 36, 58);
