@@ -14,11 +14,12 @@ export type Mode3D = 'orbit' | 'walk';
 export type Tool3D = 'select' | 'measure' | 'calScan' | 'floorScan';
 export interface Hooks3D { askDistance(m: number): Promise<number | null>; toast(msg: string): void; onScanUnderlay(u: Underlay | null): void }
 
+let roof3d: typeof import('./roof3d') | null = null; let roofLoading = false;
 export class View3D {
   renderer: THREE.WebGLRenderer; scene = new THREE.Scene(); camera: THREE.PerspectiveCamera;
   controls: OrbitControls; labels: CSS2DRenderer;
   model = new THREE.Group(); scanHolder = new THREE.Group(); scanObj: THREE.Object3D | null = null; scanKey = ''; marks = new THREE.Group();
-  mode: Mode3D = 'orbit'; lowWalls = false; tool: Tool3D = 'select'; active = false; showCeilings = false; showDims = true; cutScan = false; showHeaders = true; presenting = false;
+  mode: Mode3D = 'orbit'; lowWalls = false; tool: Tool3D = 'select'; active = false; showCeilings = false; showDims = true; cutScan = false; showHeaders = true; presenting = false; showRoof = false;
   private ray = new THREE.Raycaster(); needsBuild = true; private pendA: THREE.Vector3 | null = null;
   // walk state
   private yaw = 0; private pitch = 0; private keys = new Set<string>(); private joy = { x: 0, y: 0 }; private lastT = 0;
@@ -74,6 +75,10 @@ export class View3D {
     const wallMat = new THREE.MeshStandardMaterial({ color: '#f4f1ea', roughness: 0.85 });
     const wallMats = new Map<string, THREE.Material>(); const wm = (c: string) => { if (!wallMats.has(c)) { const m = wallMat.clone(); (m as any).color.set(c); wallMats.set(c, m); } return wallMats.get(c)!; };
     for (const w of P.walls) { const ww = this.lowWalls && this.mode === 'orbit' ? { ...w, height: Math.min(w.height, 1.0) } : w; this.model.add(buildWall(P, ww as Wall, wm(w.color || '#f4f1ea'), this.showHeaders && this.mode === 'orbit' && !this.presenting)); }
+    // automatic roof: always in Present (unless turned off), on demand in the 3D editor
+    if (this.mode !== 'walk' && !this.lowWalls && P.walls.length >= 3 && (this.presenting ? (P as any).roof?.show !== false : this.showRoof)) {
+      if (roof3d) { try { const g = roof3d.buildRoof(P); if (g) this.model.add(g); } catch (e) { console.warn('roof', e); } }
+      else if (!roofLoading) { roofLoading = true; import('./roof3d').then(m => { roof3d = m; this.needsBuild = true; }); } }
     for (const r of P.rooms) {
       if (r.pts.length < 3) continue; const outl = roomOutline(r); const shape = new THREE.Shape(outl.map(p => new THREE.Vector2(p.x, -p.y)));
       const g = new THREE.ShapeGeometry(shape); g.rotateX(-Math.PI / 2);

@@ -1,4 +1,5 @@
 import { getContract, contractIssues } from './contract';
+import { roofCfg } from './roof';
 import './style.css';
 import { store, setViewSkin, DEFAULT_OPTIONS, newProject, uid, Pt, Wall, Room, Obj, Project, dist, wallLen, wallAngle, wallDir, polyArea, polyPerimeter, roomOutline, FLOORS, findSel, mergeCollinearWalls, migrate, ScanRef } from './model';
 import { PlanView, Tool, findEnclosure } from './plan';
@@ -85,6 +86,7 @@ function renderDock() {
     { id: 'ar', icon: '📱', label: 'AR in yard', act: () => arMenu() },
     { id: 'present', icon: '✨', label: 'Present', on: !!presenter?.on, act: () => togglePresent() },
     { id: 'ceil', icon: '🏠', label: 'Ceilings', on: v3.showCeilings, act: () => { v3.showCeilings = !v3.showCeilings; store.emit('change'); renderDock(); } },
+    { id: 'roof', icon: '🛖', label: 'Roof', on: v3.showRoof, act: () => { v3.showRoof = !v3.showRoof; store.emit('change'); renderDock(); if (v3.showRoof && !(store.p as any).roof) toast('Automatic roof from the walls. Menu → Roof to pick hip/gable and pitch.', 4000); } },
   ];
   else if (view === 'walk') btns = [
     { id: 'eye', icon: '🚶', label: 'Start in a room', act: () => { const r = store.p.rooms.find(r => !r.outdoor) || store.p.rooms[0]; if (r) { const c = centroid(roomOutline(r)); v3.camera.position.set(c.x, 1.65, c.y); } } },
@@ -498,7 +500,7 @@ async function openMenu() {
     I('🏊', 'Add pool + deck + cage + equipment pad', () => poolPreset()), I('🧰', 'Templates', () => templatesMenu()),
     F('📥', 'Open project file (.json)', '.json,application/json', fs => importJSON(fs[0])), I('💾', 'Save project file (.json backup)', () => exportJSON()),
     I('📏', `Units: ${getUnits() === 'imperial' ? 'feet & inches' : 'metric'} (tap to switch)`, () => { const u = getUnits() === 'imperial' ? 'metric' : 'imperial'; setUnits(u); store.mutate(p => { p.units = u; }); }),
-    I('🏢', 'Business info (proposals & customer links)', () => bizMenu()), I('📄', 'Contract terms: payment schedule + Florida notices', () => contractMenu()), I('☀️', 'Display: sunlight mode & text size', () => displayMenu()),
+    I('🏢', 'Business info (proposals & customer links)', () => bizMenu()), I('📄', 'Contract terms: payment schedule + Florida notices', () => contractMenu()), I('🛖', 'Roof: hip / gable, pitch, overhang', () => roofMenu()), I('☀️', 'Display: sunlight mode & text size', () => displayMenu()),
     I('⚙️', 'Default wall height & thickness', () => defaultsMenu()), I('💲', 'Takeoff, prices & options', () => openTakeoff()), I('❓', 'Help & tips', () => help()));
   if (document.body.classList.contains('desk') && !standalone()) list.append(I('⬇️', 'Install as an app on this computer', () => installApp()));
   if (store.p.background) list.prepend(I('🖼️', 'Blueprint settings (scale, opacity, lock)', () => { store.select({ kind: 'background', id: 'bg' }); openSheet('props'); }));
@@ -1324,6 +1326,19 @@ function approveModal(p: any, B: any) {
     h('p', { class: 'muted' }, '✍️ Sign & send makes a signed PDF (your signature, name, date/time and a tamper fingerprint) and opens Share so you can send it to your contractor. Or approve by text/email. Nothing is stored on a server and no payment is taken here.')), [{ label: 'Close' }], { wide: true });
 }
 
+// ---------- automatic roof ----------
+async function roofMenu() {
+  const c = roofCfg(store.p); const chips = (opts: [string, string][], cur: string, set: (v: string) => void) => { const row = h('div', { class: 'row wrap' }); const draw = (v: string) => { row.innerHTML = ''; for (const [k, l] of opts) row.append(h('button', { class: 'chip' + (k === v ? ' on' : ''), onclick: () => { set(k); draw(k); } }, l)); }; draw(cur); return row; };
+  const ov = h('input', { class: 'inp', value: fmtLen(c.overhang, { short: true }), 'aria-label': 'Overhang' }) as HTMLInputElement;
+  const body = h('div', {}, sec('Style'), chips([['hip', '⛰️ Hip'], ['gable', '🏠 Gable'], ['flat', '▭ Flat']], c.type, v => { c.type = v as any; }),
+    sec('Pitch (rise per 12" run)'), chips([3, 4, 5, 6, 7, 8, 10, 12].map(n => [String(n), `${n}/12`] as [string, string]), String(c.pitch), v => { c.pitch = +v; }),
+    sec('Color'), chips([['#7b8691', 'Gray shingle'], ['#5b4a3f', 'Brown shingle'], ['#c06a45', 'Terracotta tile'], ['#e9e4d8', 'White metal'], ['#3d5a73', 'Blue metal']], c.color, v => { c.color = v; }),
+    h('label', { class: 'field' }, h('span', {}, 'Overhang (eaves)'), ov),
+    h('label', { class: 'row' }, (() => { const cb = h('input', { type: 'checkbox' }) as HTMLInputElement; cb.checked = c.show; cb.onchange = () => { c.show = cb.checked; }; return cb; })(), h('span', {}, ' Show the roof in Present mode and the customer link')),
+    h('p', { class: 'muted' }, 'Built automatically over the outside walls (gables at the short ends). It is a design view — the takeoff gives roofing squares, drip edge and soffit; framing still needs the truss drawings.'));
+  const r = await modal('Roof', body, [{ label: 'Cancel', value: null }, { label: 'Save', primary: true, value: 'ok' }]); if (r !== 'ok') return;
+  const o = parseLen(ov.value); if (o != null && o >= 0) c.overhang = o; store.mutate(p => { (p as any).roof = c; }); v3.showRoof = true; if (view !== '3d') setView('3d'); renderDock(); toast(`Roof: ${c.type}, ${c.pitch}/12`);
+}
 // ---------- contract package (payment schedule + Florida notices on the proposal PDF) ----------
 async function contractMenu() {
   const c = getContract(); const B = getBiz();
@@ -1393,7 +1408,7 @@ installBtn.addEventListener('click', installApp);
 
 (window as any).__p3d = { catalog: { CATALOG, OPENINGS, MATS, HEADERS, groupOf }, openCatalog, addAllHeaders, setViewSkin, tierChips,
   catCheck: async () => { const m = await import('./thumbs'); const bad: string[] = []; let meshes = 0; for (const k of [...OPENINGS.map(o => o.key), ...CATALOG.map(c => c.key)]) { try { const g = m.modelFor(k); if (!g) { bad.push(k + ':none'); continue; } let n = 0; g.traverse((x: any) => { if (x.isMesh) n++; }); meshes += n; const T = await import('three'); const b = new T.Box3().setFromObject(g); const sz = b.getSize(new T.Vector3()); if (!n || b.isEmpty() || !(sz.x > 0 && sz.y >= 0 && sz.z > 0) || ![sz.x, sz.y, sz.z].every(Number.isFinite)) bad.push(k + ':empty'); } catch (e: any) { bad.push(k + ':' + e.message); } } return { n: OPENINGS.length + CATALOG.length, meshes, bad }; },
-  proposalPdf: async () => { const b = await exportPDF(null, true); const u8 = new Uint8Array(await b.arrayBuffer()); let s = ''; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode(...u8.subarray(i, i + 8192)); return btoa(s); }, contractMenu, sizeDialog, parseSize3,
+  proposalPdf: async () => { const b = await exportPDF(null, true); const u8 = new Uint8Array(await b.arrayBuffer()); let s = ''; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode(...u8.subarray(i, i + 8192)); return btoa(s); }, contractMenu, sizeDialog, parseSize3, roofMenu,
   review: () => review, warmOcr, upload: uploadFiles, poolPreset, setbackIssues, store, plan, v3, photo, addRect, setView, takeoff, setbacks, shareUrl, permit: async () => shareOrDownload(await exportPermitPDF(), fileBase() + '-permit.pdf') };
 boot();
 window.addEventListener('beforeunload', () => { if (store.dirty && !store.readOnly) saveNow(); });

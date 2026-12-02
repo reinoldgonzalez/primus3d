@@ -2,6 +2,7 @@ import { store, polyArea, polyPerimeter, wallLen, roomOutline, FLOORS, Project, 
 import { CAT_BY_KEY, OPENINGS, MATS, HEADER_BY_KEY, headerLen } from './catalog';
 import { FT, IN } from './units';
 import { poolOutline, offsetOutline } from './outline';
+import { roofTakeoff } from './roof';
 
 export type Unit = 'sq ft' | 'lf' | 'ea' | 'cu yd' | 'tons' | 'pallets';
 export interface Line { key: string; label: string; qty: number; unit: Unit; price: number; waste: number; markup: number; note: string; total: number }
@@ -76,6 +77,10 @@ export function takeoff(P: Project = store.p) {
         if (q.deck > 0.05) { const ol = poolOutline(q.shape || CAT_BY_KEY[o.kind]?.init?.shape || 'rect', o.w, o.d); const cop = offsetOutline(ol, 12 * IN); const outer = offsetOutline(cop, q.deck); const dsf = Math.max(0, polyArea(outer) - polyArea(cop)) / SQFT; const per = polyPerimeter(outer) / FT; const wft = Math.round(q.deck / FT * 2) / 2;
           const dl = add('pooldeck', `Pool deck pavers (${wft}' around the pool)`, dsf, 'sq ft', '', 5); if (dl) dl.note = 'deck ring only — pool and coping cut out'; add('pooldeckbase', 'Paver base for pool deck (4" compacted)', dsf * (4 / 12) / CUYD, 'cu yd', '', 10); add('pooldecksand', 'Bedding sand for pool deck (1")', dsf * (1 / 12) / CUYD, 'cu yd', '', 10); add('pooldeckedge', 'Paver edge restraint (deck outside edge)', per, 'lf', '', 5); add('pooldeckseal', 'Paver sealer (pool deck)', dsf, 'sq ft'); imperviousSf += dsf; } if (q.spa) add('spa', 'Attached spa', 1, 'ea'); } }
   }
+  // roof (once the roof has been set up in Menu → Roof)
+  if ((P as any).roof && P.walls.length >= 3) { try { const R = roofTakeoff(P); if (R.plan > 0) { const sf = R.sloped / SQFT; const nm = R.cfg.type === 'flat' ? 'flat' : `${R.cfg.pitch}/12 ${R.cfg.type}`;
+    const rl = add('roofing', `Roofing (${nm})`, sf / 100, 'ea', '', 10); if (rl) { rl.label = `Roofing squares (${nm})`; rl.note = `${Math.round(sf)} sq ft sloped area · 1 square = 100 sq ft`; }
+    add('dripedge', 'Drip edge / fascia (eaves)', R.eave / FT, 'lf', '', 5); add('underlay', 'Roof underlayment', sf, 'sq ft', '', 10); } } catch (e) { console.warn(e); } }
   // building footprint = rooms + the walls themselves (outside face); with no rooms drawn, the area inside the walls
   let foot = floorSf + wallFoot; if (!floorSf && P.walls.length) foot = wallFoot; imperviousSf += foot;
   // sod is bought by the pallet
