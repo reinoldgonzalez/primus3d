@@ -3,6 +3,7 @@ import { CAT_BY_KEY, OPENINGS, MATS, HEADER_BY_KEY, headerLen } from './catalog'
 import { FT, IN } from './units';
 import { poolOutline, offsetOutline } from './outline';
 import { roofTakeoff } from './roof';
+import { cageTakeoff } from './cage';
 
 export type Unit = 'sq ft' | 'lf' | 'ea' | 'cu yd' | 'tons' | 'pallets';
 export interface Line { key: string; label: string; qty: number; unit: Unit; price: number; waste: number; markup: number; note: string; total: number; /** material $/unit */ mat: number; /** labor $/unit */ labor: number; matTotal: number; laborTotal: number; /** where the price came from */ from: '' | 'job' | 'book' }
@@ -89,6 +90,11 @@ export function takeoff(P: Project = store.p) {
     add('dripedge', 'Drip edge / fascia (eaves)', R.eave / FT, 'lf', '', 5); add('underlay', 'Roof underlayment', sf, 'sq ft', '', 10); } } catch (e) { console.warn(e); } }
   // building footprint = rooms + the walls themselves (outside face); with no rooms drawn, the area inside the walls
   let foot = floorSf + wallFoot; if (!floorSf && P.walls.length) foot = wallFoot; imperviousSf += foot;
+  // pool screen enclosures
+  for (const r of P.rooms) { if (r.hidden) continue; const c = cageTakeoff(r); if (!c) continue; const st = c.cfg.style[0].toUpperCase() + c.cfg.style.slice(1);
+    add('cage', `Screen enclosure (${st}) — footprint`, c.footprint / SQFT, 'sq ft', `${Math.round(c.cfg.wallH / FT * 10) / 10}' walls, ${Math.round(c.cfg.rise / FT * 10) / 10}' roof rise`);
+    add('cagescreen', 'Screen mesh (walls + roof)', c.screen / SQFT, 'sq ft', '', 10); add('cageposts', 'Cage posts / columns', c.posts, 'ea');
+    add('cageframe', 'Aluminum frame members (beams, rails, rafters)', c.frame / FT, 'lf', '', 5); add('cagekick', 'Kick plate', c.kick / FT, 'lf'); add('cagedoor', 'Screen door + closer', 1, 'ea'); }
   // sod is bought by the pallet
   const sod = lines.find(l => l.key === 'sod'); if (sod) { const pallets = Math.ceil(sod.qty * (1 + sod.waste / 100) / C.palletSf); sod.note = `${Math.round(sod.qty)} sq ft + ${sod.waste}% waste ÷ ${C.palletSf} sq ft/pallet`; sod.key = 'sod'; sod.label = 'Sod pallets'; sod.unit = 'pallets'; sod.qty = pallets; sod.waste = 0; }
   for (const l of lines) {

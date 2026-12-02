@@ -1,5 +1,6 @@
 import { getContract, contractIssues } from './contract';
 import { roofCfg } from './roof';
+import { CAGE_DEFAULT, type CageCfg } from './cage';
 import './style.css';
 import { store, setViewSkin, DEFAULT_OPTIONS, newProject, uid, Pt, Wall, Room, Obj, Project, dist, wallLen, wallAngle, wallDir, polyArea, polyPerimeter, roomOutline, FLOORS, findSel, mergeCollinearWalls, migrate, ScanRef } from './model';
 import { PlanView, Tool, findEnclosure } from './plan';
@@ -215,7 +216,7 @@ function renderCtx() {
   const B = (icon: string, label: string, fn: () => void, cls = '') => c.append(h('button', { class: 'cbtn ' + cls, title: label, 'aria-label': label, onclick: fn }, h('span', {}, icon), h('small', {}, label)));
   B('✏️', 'Edit', () => openSheet('props'));
   if (s.kind === 'object') { B('📏', 'Size', () => sizeDialog(it)); B('⟳', 'Rotate', () => store.mutate(() => { it.rot = (it.rot + Math.PI / 2) % (Math.PI * 2); })); B('⧉', 'Copy', () => duplicate()); B('🎨', 'Color', () => openSheet('props', 'color')); }
-  if (s.kind === 'room') { B('⧉', 'Copy', () => duplicate()); B('🎨', 'Material', () => openSheet('props', 'mat')); }
+  if (s.kind === 'room') { B('⧉', 'Copy', () => duplicate()); B('🎨', 'Material', () => openSheet('props', 'mat')); B('🏗️', (it as any).cage ? 'Cage ✓' : 'Cage', () => cageMenu(it.id)); }
   if (s.kind === 'opening') { B('⇋', 'Flip', () => store.mutate(() => { it.flip = !it.flip; })); B('⇆', 'Hinge', () => store.mutate(() => { it.hingeRight = !it.hingeRight; })); }
   if (s.kind === 'wall') { B('🎨', 'Paint', () => openSheet('props', 'color')); B('➗', 'Split', () => splitWall(it)); B('🔗', 'Join', () => { let k = 0; store.mutate(p => { k = mergeCollinearWalls(p); }); store.select(null); toast(k ? `Joined ${k} straight wall piece${k > 1 ? 's' : ''} that met end to end.` : 'Nothing to join — no straight walls meet end to end without a crossing wall.'); }); }
   if (s.kind !== 'background' && s.kind !== 'scan') B('🗑️', 'Delete', () => deleteSel(), 'danger');
@@ -1354,6 +1355,22 @@ async function roofMenu() {
   const r = await modal('Roof', body, [{ label: 'Cancel', value: null }, { label: 'Save', primary: true, value: 'ok' }]); if (r !== 'ok') return;
   const o = parseLen(ov.value); if (o != null && o >= 0) c.overhang = o; store.mutate(p => { (p as any).roof = c; }); v3.showRoof = true; if (view !== '3d') setView('3d'); renderDock(); toast(`Roof: ${c.type}, ${c.pitch}/12`);
 }
+// ---------- pool screen cage on a drawn area ----------
+async function cageMenu(id: string) {
+  const r0 = store.p.rooms.find(r => r.id === id); if (!r0) return; const had = !!(r0 as any).cage; const c: CageCfg = { ...CAGE_DEFAULT, ...((r0 as any).cage || {}) };
+  const chips = (opts: [string, string][], cur: string, set: (v: string) => void) => { const row = h('div', { class: 'row wrap' }); const draw = (v: string) => { row.innerHTML = ''; for (const [k, l] of opts) row.append(h('button', { class: 'chip' + (k === v ? ' on' : ''), onclick: () => { set(k); draw(k); } }, l)); }; draw(cur); return row; };
+  const fld = (label: string, v: number) => { const i = h('input', { class: 'inp', value: fmtLen(v, { short: true }), 'aria-label': label }) as HTMLInputElement; return [h('label', { class: 'field' }, h('span', {}, label), i), i] as const; };
+  const [fh, ih] = fld('Wall height', c.wallH), [fr, ir] = fld('Roof rise above the walls', c.rise), [fb, ib] = fld('Post spacing (max)', c.bay);
+  const body = h('div', {}, h('p', { class: 'muted' }, `Builds an aluminum screen enclosure on the outline of “${r0.name}”. Draw the area around the pool and deck first.`),
+    sec('Roof style'), chips([['mansard', '⏢ Mansard'], ['gable', '🏠 Gable'], ['dome', '◠ Dome']], c.style, v => { c.style = v as any; }),
+    fh, fr, fb, sec('Frame color'), chips([['#f4f4f2', 'White'], ['#5a4636', 'Bronze'], ['#2b2b2b', 'Black']], c.color, v => { c.color = v; }),
+    h('p', { class: 'muted' }, 'The takeoff gets footprint, screen mesh, posts, frame lf, kick plate and a door. Design view only — the cage still needs engineered drawings for the permit.'));
+  const btns: any[] = [{ label: 'Cancel', value: null }]; if (had) btns.push({ label: 'Remove cage', danger: true, value: 'rm' }); btns.push({ label: had ? 'Save' : 'Build cage', primary: true, value: 'ok' });
+  const r = await modal('🏗️ Screen enclosure', body, btns); if (!r) return;
+  if (r === 'rm') { store.mutate(p => { const x = p.rooms.find(q => q.id === id); if (x) delete (x as any).cage; }); toast('Cage removed'); return; }
+  for (const [inp, k, min] of [[ih, 'wallH', 6], [ir, 'rise', 0.5], [ib, 'bay', 2]] as const) { const v = parseLen(inp.value); if (v != null && v >= min * 0.3048) (c as any)[k] = v; }
+  store.mutate(p => { const x = p.rooms.find(q => q.id === id); if (x) (x as any).cage = c; }); if (view !== '3d') setView('3d'); toast(`Screen cage: ${c.style}`);
+}
 // ---------- contract package (payment schedule + Florida notices on the proposal PDF) ----------
 async function contractMenu() {
   const c = getContract(); const B = getBiz();
@@ -1423,7 +1440,7 @@ installBtn.addEventListener('click', installApp);
 
 (window as any).__p3d = { catalog: { CATALOG, OPENINGS, MATS, HEADERS, groupOf }, openCatalog, addAllHeaders, setViewSkin, tierChips,
   catCheck: async () => { const m = await import('./thumbs'); const bad: string[] = []; let meshes = 0; for (const k of [...OPENINGS.map(o => o.key), ...CATALOG.map(c => c.key)]) { try { const g = m.modelFor(k); if (!g) { bad.push(k + ':none'); continue; } let n = 0; g.traverse((x: any) => { if (x.isMesh) n++; }); meshes += n; const T = await import('three'); const b = new T.Box3().setFromObject(g); const sz = b.getSize(new T.Vector3()); if (!n || b.isEmpty() || !(sz.x > 0 && sz.y >= 0 && sz.z > 0) || ![sz.x, sz.y, sz.z].every(Number.isFinite)) bad.push(k + ':empty'); } catch (e: any) { bad.push(k + ':' + e.message); } } return { n: OPENINGS.length + CATALOG.length, meshes, bad }; },
-  proposalPdf: async () => { const b = await exportPDF(null, true); const u8 = new Uint8Array(await b.arrayBuffer()); let s = ''; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode(...u8.subarray(i, i + 8192)); return btoa(s); }, contractMenu, priceBookMenu, sizeDialog, parseSize3, roofMenu,
+  proposalPdf: async () => { const b = await exportPDF(null, true); const u8 = new Uint8Array(await b.arrayBuffer()); let s = ''; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode(...u8.subarray(i, i + 8192)); return btoa(s); }, contractMenu, priceBookMenu, cageMenu, sizeDialog, parseSize3, roofMenu,
   review: () => review, warmOcr, upload: uploadFiles, poolPreset, setbackIssues, store, plan, v3, photo, addRect, setView, takeoff, setbacks, shareUrl, permit: async () => shareOrDownload(await exportPermitPDF(), fileBase() + '-permit.pdf') };
 boot();
 window.addEventListener('beforeunload', () => { if (store.dirty && !store.readOnly) saveNow(); });

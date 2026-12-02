@@ -14,7 +14,7 @@ export type Mode3D = 'orbit' | 'walk';
 export type Tool3D = 'select' | 'measure' | 'calScan' | 'floorScan';
 export interface Hooks3D { askDistance(m: number): Promise<number | null>; toast(msg: string): void; onScanUnderlay(u: Underlay | null): void }
 
-let roof3d: typeof import('./roof3d') | null = null; let roofLoading = false;
+let roof3d: typeof import('./roof3d') | null = null; let roofLoading = false; let cage3d: typeof import('./cage3d') | null = null; let cageLoading = false;
 export class View3D {
   renderer: THREE.WebGLRenderer; scene = new THREE.Scene(); camera: THREE.PerspectiveCamera;
   controls: OrbitControls; labels: CSS2DRenderer;
@@ -75,6 +75,9 @@ export class View3D {
     const wallMat = new THREE.MeshStandardMaterial({ color: '#f4f1ea', roughness: 0.85 });
     const wallMats = new Map<string, THREE.Material>(); const wm = (c: string) => { if (!wallMats.has(c)) { const m = wallMat.clone(); (m as any).color.set(c); wallMats.set(c, m); } return wallMats.get(c)!; };
     for (const w of P.walls) { const ww = this.lowWalls && this.mode === 'orbit' ? { ...w, height: Math.min(w.height, 1.0) } : w; this.model.add(buildWall(P, ww as Wall, wm(w.color || '#f4f1ea'), this.showHeaders && this.mode === 'orbit' && !this.presenting)); }
+    // pool screen cages on areas
+    if (P.rooms.some(r => (r as any).cage && !r.hidden)) { if (cage3d) { for (const r of P.rooms) if ((r as any).cage && !r.hidden) { try { const g = cage3d.buildCage(r); if (g) this.model.add(g); } catch (e) { console.warn('cage', e); } } }
+      else if (!cageLoading) { cageLoading = true; import('./cage3d').then(m => { cage3d = m; this.needsBuild = true; }); } }
     // automatic roof: always in Present (unless turned off), on demand in the 3D editor
     if (this.mode !== 'walk' && !this.lowWalls && P.walls.length >= 3 && (this.presenting ? (P as any).roof?.show !== false : this.showRoof)) {
       if (roof3d) { try { const g = roof3d.buildRoof(P); if (g) this.model.add(g); } catch (e) { console.warn('roof', e); } }
