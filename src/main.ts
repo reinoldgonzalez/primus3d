@@ -644,14 +644,20 @@ function pickItem(key: string, isOpening: boolean) {
   if (it && groupOf(it.cat) === 'Outdoor' && P.walls.length && !it.lotAlign) { const xs = P.walls.flatMap(w => [w.a.x, w.b.x]), ys = P.walls.flatMap(w => [w.a.y, w.b.y]); const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
     if (p.x > x0 && p.x < x1 && p.y > y0 && p.y < y1) p = { x: (x0 + x1) / 2, y: y1 + it.d / 2 + (it.shape === 'pool' ? 8 * FT : 2 * FT) }; } // pools: room for coping + a 4' deck + a gap
   // wall items (cabinets, vanities, appliances…) go against the nearest wall instead of floating mid-room
-  const wallItem = !!(it && (it as any).wallAlign);
+  const wallItem = !!(it && (it as any).wallAlign); let wInfo: { tx: number; ty: number; rot: number; u0: number; u1: number; ax: number; ay: number } | null = null;
   if (wallItem && P.walls.length) { let bw: any = null, bd = Infinity, bq: Pt = p; for (const w of P.walls) { const dx = w.b.x - w.a.x, dy = w.b.y - w.a.y, L2 = dx * dx + dy * dy || 1; const u = Math.max(0, Math.min(1, ((p.x - w.a.x) * dx + (p.y - w.a.y) * dy) / L2)); const q = { x: w.a.x + dx * u, y: w.a.y + dy * u }; const d = Math.hypot(p.x - q.x, p.y - q.y); if (d < bd) { bd = d; bw = w; bq = q; } }
-    if (bw) { const L = Math.hypot(bw.b.x - bw.a.x, bw.b.y - bw.a.y) || 1; let nx = -(bw.b.y - bw.a.y) / L, ny = (bw.b.x - bw.a.x) / L; if ((p.x - bq.x) * nx + (p.y - bq.y) * ny < 0) { nx = -nx; ny = -ny; } p = { x: bq.x + nx * (bw.thickness / 2 + (it?.d || 0.6) / 2), y: bq.y + ny * (bw.thickness / 2 + (it?.d || 0.6) / 2) }; } }
-  // never on top of something already there: footprints (bounding circles) must not overlap; step to a free spot
-  const rad = (w: number, d: number) => Math.min(w, d) / 2 + Math.abs(w - d) / 4;
-  const myR = it ? rad(it.w, it.d) : 0.3; const busy = (q: Pt) => P.objects.some(o => !o.hidden && Math.hypot(o.x - q.x, o.y - q.y) < rad(o.w, o.d) + myR - 0.02);
-  if (busy(p)) { const st = Math.max(FT, myR); let found: Pt | null = null; for (let k = 1; k < 30 && !found; k++) for (const [ax, ay] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]) { const q = { x: p.x + ax * st * k, y: p.y + ay * st * k }; if (!busy(q)) { found = q; break; } } if (found) p = found; }
-  const g = 3 * IN; p = { x: Math.round(p.x / g) * g, y: Math.round(p.y / g) * g };
+    if (bw) { const L = Math.hypot(bw.b.x - bw.a.x, bw.b.y - bw.a.y) || 1; let nx = -(bw.b.y - bw.a.y) / L, ny = (bw.b.x - bw.a.x) / L; if ((p.x - bq.x) * nx + (p.y - bq.y) * ny < 0) { nx = -nx; ny = -ny; } p = { x: bq.x + nx * (bw.thickness / 2 + (it?.d || 0.6) / 2), y: bq.y + ny * (bw.thickness / 2 + (it?.d || 0.6) / 2) }; const tx = (bw.b.x - bw.a.x) / L, ty = (bw.b.y - bw.a.y) / L; wInfo = { tx, ty, rot: Math.atan2(nx, -ny) + Math.PI, u0: bw.thickness / 2, u1: L - bw.thickness / 2, ax: bw.a.x, ay: bw.a.y }; } }
+  // never on top of something already there: real rotated footprints (SAT) must not overlap; wall items slide along the wall to sit flush against the existing run
+  const fw = it?.w || 0.6, fd = it?.d || 0.6; const rot0 = wInfo ? wInfo.rot : 0;
+  const hit = (a: { x: number; y: number; w: number; d: number; rot: number }, b: { x: number; y: number; w: number; d: number; rot: number }) => { const ca = Math.cos(a.rot), sa = Math.sin(a.rot), cb = Math.cos(b.rot), sb = Math.sin(b.rot);
+    const axes = [[ca, sa], [-sa, ca], [cb, sb], [-sb, cb]]; for (const [ux, uy] of axes) { const ra = Math.abs(ca * ux + sa * uy) * a.w / 2 + Math.abs(-sa * ux + ca * uy) * a.d / 2, rb = Math.abs(cb * ux + sb * uy) * b.w / 2 + Math.abs(-sb * ux + cb * uy) * b.d / 2; if (Math.abs((b.x - a.x) * ux + (b.y - a.y) * uy) >= ra + rb - 0.004) return false; } return true; };
+  const busy = (q: Pt) => P.objects.some(o => !o.hidden && o.elev < 1.2 && hit({ x: q.x, y: q.y, w: fw, d: fd, rot: rot0 }, o));
+  if (wInfo) p = { x: Math.round(p.x / IN) * IN, y: Math.round(p.y / IN) * IN };
+  if (busy(p)) { let found: Pt | null = null;
+    if (wInfo) { const w0 = wInfo; for (let k = 1; k <= 2400 && !found; k++) for (const sg of [1, -1]) { const q = { x: p.x + w0.tx * sg * k * 0.0254, y: p.y + w0.ty * sg * k * 0.0254 }; const u = (q.x - w0.ax) * w0.tx + (q.y - w0.ay) * w0.ty; if (u - fw / 2 < w0.u0 - 0.001 || u + fw / 2 > w0.u1 + 0.001) continue; if (!busy(q)) { found = q; break; } } }
+    if (!found) { const st = Math.max(FT, Math.min(fw, fd) / 2); for (let k = 1; k < 30 && !found; k++) for (const [ax, ay] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]) { const q = { x: p.x + ax * st * k, y: p.y + ay * st * k }; if (!busy(q)) { found = q; break; } } }
+    if (found) p = found; }
+  const g = IN; p = { x: Math.round(p.x / g) * g, y: Math.round(p.y / g) * g };
   const o = plan.placeObject(key, p); autoDeck(o); renderDock(); openSheetLite(); afterAdd(o);
 }
 const askSize = () => localStorage.getItem('p3d-asksize') === '1';

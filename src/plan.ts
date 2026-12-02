@@ -346,7 +346,7 @@ export class PlanView {
     const P = store.p; const pr = OBJECT_PRESETS[o.kind]; if (!pr) return '';
     if (pr.wallAlign) {
       let best: Wall | null = null, bd = placing ? 1.2 : 0.3; const p = { x: o.x, y: o.y };
-      for (const w of P.walls) { const q = projectOnSeg(p, w.a, w.b); const dd = q.d - w.thickness / 2 - o.d / 2; if (Math.abs(dd) < bd || (placing && q.d < bd)) { bd = placing ? q.d : Math.abs(dd); best = w; } }
+      for (const w of P.walls) { const q = projectOnSeg(p, w.a, w.b); const dd = q.d - w.thickness / 2 - o.d / 2; if (placing ? q.d < bd : Math.abs(dd) < bd) { bd = placing ? q.d : Math.abs(dd); best = w; } }
       if (best) { const q = projectOnSeg(p, best.a, best.b); const dir = wallDir(best); let nx = -dir.y, ny = dir.x; if ((p.x - q.q.x) * nx + (p.y - q.q.y) * ny < 0) { nx = -nx; ny = -ny; }
         o.rot = Math.atan2(nx, -ny) + Math.PI; const off = best.thickness / 2 + o.d / 2; o.x = q.q.x + nx * off; o.y = q.q.y + ny * off; return 'wall'; }
     }
