@@ -86,7 +86,7 @@ export class View3D {
     if (P.objects.length && !catalog3d && !catalogLoading) { catalogLoading = true; import('./catalog3d').then(m => { catalog3d = m; this.needsBuild = true; }); }
     for (const o of P.objects) {
       const it = CAT_BY_KEY[o.kind]; let g: THREE.Object3D;
-      if (catalog3d) { const ms = MATS[it?.mset || '']?.[o._mi ?? o.mat ?? 0]; g = catalog3d.buildItem(it?.shape || 'box', o.w, o.d, o.h, o.color, o.finish || it?.finish, { top: ms?.top, water: ms?.water, shape: o.shape ?? it?.init?.shape, spa: o.spa ?? it?.init?.spa, sink: o.sink ?? it?.init?.sink }); }
+      if (catalog3d) { const ms = MATS[it?.mset || '']?.[o._mi ?? o.mat ?? 0]; g = catalog3d.buildItem(it?.shape || 'box', o.w, o.d, o.h, o.color, o.finish || it?.finish, { top: ms?.top, water: ms?.water, shape: o.shape ?? it?.init?.shape, spa: o.spa ?? it?.init?.spa, sink: o.sink ?? it?.init?.sink, deck: o.deck }); }
       else g = new THREE.Mesh(new THREE.BoxGeometry(o.w, o.h, o.d), new THREE.MeshStandardMaterial({ color: o.color })), g.position.y = o.h / 2;
       let lift = 0; if (it?.shape === 'pool') for (const n of P.objects) { const ni = CAT_BY_KEY[n.kind]; if (n === o || !ni || n.h > 0.35 || !/Patios|Decks|Ground/.test(ni.cat)) continue; const c = Math.cos(n.rot), sn = Math.sin(n.rot); const lx = (o.x - n.x) * c + (o.y - n.y) * sn, ly = -(o.x - n.x) * sn + (o.y - n.y) * c; if (Math.abs(lx) < n.w / 2 && Math.abs(ly) < n.d / 2) lift = Math.max(lift, n.elev + n.h); }
       const holder = new THREE.Group(); holder.add(g); holder.position.set(o.x, o.elev + lift, o.y); holder.rotation.y = -o.rot;

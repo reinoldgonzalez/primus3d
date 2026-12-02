@@ -14,7 +14,7 @@ export function poolOutline(shape: string, w: number, d: number): P2[] {
 }
 /** Grow (or shrink, d<0) a closed outline by d, for pool coping. Simple vertex-normal offset (fine for these smooth shapes). */
 export function offsetOutline(pts: P2[], d: number): P2[] {
-  const n = pts.length; let area = 0; for (let i = 0; i < n; i++) { const p = pts[i], q = pts[(i + 1) % n]; area += p.x * q.y - q.x * p.y; } const s = area > 0 ? -1 : 1;
+  const n = pts.length; let area = 0; for (let i = 0; i < n; i++) { const p = pts[i], q = pts[(i + 1) % n]; area += p.x * q.y - q.x * p.y; } const s = area > 0 ? 1 : -1;
   return pts.map((p, i) => { const a = pts[(i - 1 + n) % n], b = pts[(i + 1) % n]; const e1 = { x: p.x - a.x, y: p.y - a.y }, e2 = { x: b.x - p.x, y: b.y - p.y }; const l1 = Math.hypot(e1.x, e1.y) || 1, l2 = Math.hypot(e2.x, e2.y) || 1;
     const n1 = { x: e1.y / l1, y: -e1.x / l1 }, n2 = { x: e2.y / l2, y: -e2.x / l2 }; let nx = n1.x + n2.x, ny = n1.y + n2.y; const L = Math.hypot(nx, ny) || 1; nx /= L; ny /= L; const k = 1 / Math.max(0.35, (nx * n1.x + ny * n1.y));
     return { x: p.x + s * nx * d * k, y: p.y + s * ny * d * k }; });

@@ -52,7 +52,7 @@ export function warpQuad(src: HTMLCanvasElement, q: Quad, maxSide = 2400): HTMLC
   let w = Math.max(d(q[0], q[1]), d(q[3], q[2])), h = Math.max(d(q[0], q[3]), d(q[1], q[2])); const s = Math.min(1, maxSide / Math.max(w, h)); w = Math.round(w * s); h = Math.round(h * s);
   const map = homography([{ x: 0, y: 0 }, { x: w, y: 0 }, { x: w, y: h }, { x: 0, y: h }], q);
   const sd = src.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, src.width, src.height).data; const SW = src.width, SH = src.height;
-  const out = document.createElement('canvas'); out.width = w; out.height = h; const oc = out.getContext('2d')!; const od = oc.createImageData(w, h);
+  const out = document.createElement('canvas'); out.width = w; out.height = h; const oc = out.getContext('2d', { willReadFrequently: true })!; const od = oc.createImageData(w, h);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const p = map(x + 0.5, y + 0.5); const x0 = Math.floor(p.x - 0.5), y0 = Math.floor(p.y - 0.5), fx = p.x - 0.5 - x0, fy = p.y - 0.5 - y0; const o = (y * w + x) * 4;
     if (x0 < 0 || y0 < 0 || x0 + 1 >= SW || y0 + 1 >= SH) { od.data[o] = od.data[o + 1] = od.data[o + 2] = 255; od.data[o + 3] = 255; continue; }

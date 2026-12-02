@@ -79,7 +79,7 @@ const S: Record<string, B> = {
 };
 function i(n: number) { return n * 0.0254; } function f(n: number) { return n * 0.3048; }
 // ---------- extended catalog shapes (all procedural) ----------
-type Ex = { top?: string; water?: string; shape?: string; spa?: boolean; sink?: boolean };
+type Ex = { top?: string; water?: string; shape?: string; spa?: boolean; sink?: boolean; deck?: number; deckColor?: string };
 type BX = (w: number, d: number, h: number, m: THREE.Material, col: string, x: Ex) => THREE.Object3D[];
 const shapeMesh = (pts: { x: number; y: number }[], holes: { x: number; y: number }[][], depth: number, m: THREE.Material, y0 = 0) => {
   const sh = new THREE.Shape(pts.map(p => new THREE.Vector2(p.x, -p.y))); for (const hl of holes) sh.holes.push(new THREE.Path(hl.map(p => new THREE.Vector2(p.x, -p.y))));
@@ -133,6 +133,7 @@ const S2: Record<string, BX> = {
   steelBeam: (w, d, h, m) => [bx(w, i(0.5), d, m), bx(w, i(0.5), d, m, 0, h - i(0.5)), bx(w, h, i(0.3), m)],
   pool: (w, d, h, m, _c, x) => { const ol = poolOutline(x.shape || 'rect', w, d); const cop = offsetOutline(ol, i(12)); const wm = mat(x.water || '#58b7e6', 0.08, 0, 0.88);
     const out: THREE.Object3D[] = [shapeMesh(cop, [ol], i(2), mat('#e8e0d0', 0.9)), shapeMesh(ol, [], 0, wm, i(1)), shapeMesh(ol, [], 0, mat('#2f7fae', 0.6), i(0.3))];
+    if (x.deck > 0.05) out.push(shapeMesh(offsetOutline(cop, x.deck), [cop], i(1.5), mat(x.deckColor || '#d8c4a2', 0.95)));
     if (x.spa) { const r = Math.min(w, d) * 0.22; const sp = S.spa(r * 2, r * 2, i(14), m, ''); sp.forEach(o => { o.position.z += -d / 2 - r * 0.6; out.push(o); }); } return out; },
   spaSq: (w, d, h, m, _c, x) => [bx(w, h, d, mat('#e8e0d0', 0.9)), bx(w - i(12), i(0.5), d - i(12), mat(x.water || '#58b7e6', 0.08, 0, 0.88), 0, h)],
   fountain: (w, d, h) => [cyl(w / 2, i(0.5), mat('#58b7e6', 0.08, 0, 0.88), 0, 0, 0, 20), cyl(i(1), h * 2, mat('#e6f7ff', 0.05, 0, 0.5), 0, 0, 0, 8, i(2))],

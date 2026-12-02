@@ -19,9 +19,9 @@ export async function geocodeExact(q: string): Promise<(GeoHit & { exact: boolea
   const st = leeStreet(q); const m = /^(\d+) (.+)$/.exec(st); let leeChecked = false;
   if (m) try {
     const name = m[2].split(' ').find(w => !/^(N|S|E|W|NE|NW|SE|SW)$/.test(w)) || '';
-    const u = `${LEEGIS}/NG911_Address_Points/FeatureServer/0/query?f=json&returnGeometry=true&outSR=4326&outFields=Add_Number,St_PreDir,St_Name,St_PosTyp,St_PosDir,Post_Comm,Unit&where=` + encodeURIComponent(`Add_Number=${+m[1]} AND St_Name='${name.replace(/'/g, '')}'`);
+    const u = `${LEEGIS}/NG911_Address_Points/FeatureServer/0/query?f=json&returnGeometry=true&outSR=4326&outFields=Add_Number,St_PreDir,St_Name,St_PosTyp,St_PosDir,Post_Comm,Unit&where=` + encodeURIComponent(`Add_Number=${+m[1]} AND St_Name LIKE '${name.replace(/'/g, '')}%'`);
     const r = await fetch(u); const j = r.ok ? await r.json() : {}; const city = (q.split(',')[1] || '').trim().toUpperCase();
-    const hits = (j.features || []).filter((f: any) => { const a = f.attributes; return leeStreet([a.Add_Number, a.St_PreDir, a.St_Name, a.St_PosTyp, a.St_PosDir].filter(Boolean).join(' ')) === st; });
+    const hits = (j.features || []).filter((f: any) => { const a = f.attributes; const full = leeStreet([a.Add_Number, a.St_PreDir, a.St_Name, a.St_PosTyp, a.St_PosDir].filter(Boolean).join(' ')); const noDir = leeStreet([a.Add_Number, a.St_PreDir, a.St_Name, a.St_PosTyp].filter(Boolean).join(' ')); const noPre = leeStreet([a.Add_Number, a.St_Name, a.St_PosTyp].filter(Boolean).join(' ')); return full === st || noDir === st || noPre === st; });
     hits.sort((a: any, b: any) => (+(b.attributes.Post_Comm === city) - +(a.attributes.Post_Comm === city)) || (+!a.attributes.Unit - +!b.attributes.Unit) * -1);
     if (r.ok && j.features) leeChecked = true;
     const f = hits[0]; if (f) return { lat: f.geometry.y, lon: f.geometry.x, label: `${st}, ${f.attributes.Post_Comm || ''}, FL`, exact: true, how: 'Lee County address points' };
@@ -148,7 +148,8 @@ export function setbacks(P: Project): Setback[] {
 export function setbackIssues(P: Project): string[] {
   const L = P.lot; if (!L || L.length < 3) return []; const out: string[] = [];
   for (const g of structurePts(P)) { const n = g.pts.filter(p => !inside(p, L)).length; if (n) out.push(`${g.what} crosses the lot line`); }
-  for (const s of setbacks(P)) if (s.bad && s.d >= 0) out.push(`${s.what} is ${fmtLen(s.d, { short: true })} from the ${edgeName(P, s.edge).toLowerCase()} line (needs ${fmtLen(s.need!, { short: true })})`);
+  const ex = !!(P as any).existingInfo; // walls traced from the county footprint / aerial: roof-edge outlines and parcel offsets are often a few feet off
+  for (const s of setbacks(P)) if (s.bad && s.d >= 0) out.push(`${s.what} is ${ex && s.what === 'House' ? 'about ' : ''}${fmtLen(s.d, { short: true })} from the ${edgeName(P, s.edge).toLowerCase()} line (needs ${fmtLen(s.need!, { short: true })})${ex && s.what === 'House' ? ' — measured from the county footprint/aerial (roof edge, may be off a few feet), check the survey' : ''}`);
   return [...new Set(out)];
 }
 function outward(L: Pt[], i: number) { const a = L[i], b = L[(i + 1) % L.length]; const len = dist(a, b) || 1; let s = 0; for (let k = 0; k < L.length; k++) { const p = L[k], q = L[(k + 1) % L.length]; s += p.x * q.y - q.x * p.y; } const sg = s > 0 ? 1 : -1; return { x: (b.y - a.y) / len * sg, y: -(b.x - a.x) / len * sg }; }

@@ -579,7 +579,7 @@ export function drawPlan(c: CanvasRenderingContext2D, P0: Project, v: ViewXf, W:
     const cs = objCorners(ob); c.beginPath(); const fp = OBJECT_PRESETS[ob.kind]?.fp;
     const shp = OBJECT_PRESETS[ob.kind]?.shape; const isPool = shp === 'pool';
     const poly = (pts: Pt[]) => { const cr = Math.cos(ob.rot), sr = Math.sin(ob.rot); c.beginPath(); pts.forEach((q, i) => { const X = ob.x + q.x * cr - q.y * sr, Y = ob.y + q.x * sr + q.y * cr; i ? c.lineTo(X, Y) : c.moveTo(X, Y); }); c.closePath(); };
-    if (isPool) { const ol = poolOutline(ob.shape || OBJECT_PRESETS[ob.kind]?.init?.shape || 'rect', ob.w, ob.d); poly(offsetOutline(ol, 12 * IN)); c.fillStyle = '#e4dccbcc'; c.fill(); c.strokeStyle = '#8a8070'; c.lineWidth = 1 * px; c.stroke(); poly(ol); }
+    if (isPool) { const ol = poolOutline(ob.shape || OBJECT_PRESETS[ob.kind]?.init?.shape || 'rect', ob.w, ob.d); const dk = (ob as any).deck || 0; if (dk > 0.05) { const cp = offsetOutline(ol, 12 * IN); poly(offsetOutline(cp, dk)); c.fillStyle = '#e9dcc4aa'; c.fill(); c.setLineDash([4 * px, 3 * px]); c.strokeStyle = '#a08a68'; c.lineWidth = 1 * px; c.stroke(); c.setLineDash([]); } poly(offsetOutline(ol, 12 * IN)); c.fillStyle = '#e4dccbcc'; c.fill(); c.strokeStyle = '#8a8070'; c.lineWidth = 1 * px; c.stroke(); poly(ol); }
     else if (fp === 'circle') c.ellipse(ob.x, ob.y, ob.w / 2, ob.d / 2, ob.rot, 0, Math.PI * 2); else cs.forEach((q, i) => i ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y)); c.closePath();
     c.fillStyle = ob.color + 'cc'; c.fill(); const isSel = o.sel?.kind === 'object' && o.sel.id === ob.id; c.strokeStyle = isSel ? '#1c7ed6' : '#555'; c.lineWidth = (isSel ? 2.5 : 1) * px; c.stroke();
     // front marker

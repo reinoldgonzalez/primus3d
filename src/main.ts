@@ -516,7 +516,7 @@ const fileBase = () => (store.p.name || 'primus3d').replace(/[^\w\- ]+/g, '').tr
 async function doExportPNG() { toast('Making image…'); const b = await exportPNG(underlay, true); shareOrDownload(b, fileBase() + '-plan.png'); }
 async function doShot() { const was = view; if (view !== '3d' && view !== 'walk') { setView('3d'); await new Promise(r => setTimeout(r, 400)); } const url = v3.screenshot(); const b = await (await fetch(url)).blob(); shareOrDownload(b, fileBase() + '-3d.png'); if (was !== view && was === 'plan') setView('plan'); }
 async function doExportPDF() {
-  toast('Building proposal PDF…', 4000); const was = view;
+  toast(takeoff().total ? 'Building proposal PDF…' : 'Building proposal PDF… No unit prices are set yet, so it says “price on request” (tap $ Set prices to add them).', takeoff().total ? 4000 : 7000); const was = view;
   let shot: string | undefined; try { if (store.p.walls.length || store.p.objects.length) { if (view !== '3d') { setView('3d'); await new Promise(r => setTimeout(r, 500)); } v3.fitView(); await new Promise(r => setTimeout(r, 300)); shot = v3.screenshot(); } } catch { /* ignore */ }
   if (was !== view) setView(was);
   const b = await exportPDF(underlay, true, shot); shareOrDownload(b, fileBase() + '-proposal.pdf');
@@ -609,7 +609,7 @@ function dropItem(key: string, cx: number, cy: number) {
   if (!p) { const vc = v3.renderer.domElement.getBoundingClientRect(); if (vc.width && cx >= vc.left && cx <= vc.right && cy >= vc.top && cy <= vc.bottom) p = v3.groundAt(cx - vc.left, cy - vc.top); } // 3D: where the cursor ray hits the ground
   if (!p) { pickItem(key, !!op); return; }
   if (op) { plan.openingPreset = key; plan.placeOpening(op.kind, p); }
-  else { const g = IN; plan.placeObject(key, { x: Math.round(p.x / g) * g, y: Math.round(p.y / g) * g }); }
+  else { const g = IN; autoDeck(plan.placeObject(key, { x: Math.round(p.x / g) * g, y: Math.round(p.y / g) * g })); }
   renderDock();
 }
 function pickItem(key: string, isOpening: boolean) {
@@ -620,12 +620,23 @@ function pickItem(key: string, isOpening: boolean) {
   const it = CAT_BY_KEY[key]; const P = store.p;
   // outdoor things (pools, decks, pavers…) dropped in the middle of the house go just outside it instead
   if (it && groupOf(it.cat) === 'Outdoor' && P.walls.length && !it.lotAlign) { const xs = P.walls.flatMap(w => [w.a.x, w.b.x]), ys = P.walls.flatMap(w => [w.a.y, w.b.y]); const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-    if (p.x > x0 && p.x < x1 && p.y > y0 && p.y < y1) p = { x: (x0 + x1) / 2, y: y1 + it.d / 2 + 2 * FT }; }
-  // don't stack repeat taps on one spot: step 1 ft down-right until the spot is free
-  for (let k = 0; k < 40 && P.objects.some(o => Math.hypot(o.x - p.x, o.y - p.y) < 0.25); k++) p = { x: p.x + FT, y: p.y + FT };
+    if (p.x > x0 && p.x < x1 && p.y > y0 && p.y < y1) p = { x: (x0 + x1) / 2, y: y1 + it.d / 2 + (it.shape === 'pool' ? 8 * FT : 2 * FT) }; } // pools: room for coping + a 4' deck + a gap
+  // wall items (cabinets, vanities, appliances…) go against the nearest wall instead of floating mid-room
+  const wallItem = !!(it && (it as any).wallAlign);
+  if (wallItem && P.walls.length) { let bw: any = null, bd = Infinity, bq: Pt = p; for (const w of P.walls) { const dx = w.b.x - w.a.x, dy = w.b.y - w.a.y, L2 = dx * dx + dy * dy || 1; const u = Math.max(0, Math.min(1, ((p.x - w.a.x) * dx + (p.y - w.a.y) * dy) / L2)); const q = { x: w.a.x + dx * u, y: w.a.y + dy * u }; const d = Math.hypot(p.x - q.x, p.y - q.y); if (d < bd) { bd = d; bw = w; bq = q; } }
+    if (bw) { const L = Math.hypot(bw.b.x - bw.a.x, bw.b.y - bw.a.y) || 1; let nx = -(bw.b.y - bw.a.y) / L, ny = (bw.b.x - bw.a.x) / L; if ((p.x - bq.x) * nx + (p.y - bq.y) * ny < 0) { nx = -nx; ny = -ny; } p = { x: bq.x + nx * (bw.thickness / 2 + (it?.d || 0.6) / 2), y: bq.y + ny * (bw.thickness / 2 + (it?.d || 0.6) / 2) }; } }
+  // never on top of something already there: footprints (bounding circles) must not overlap; step to a free spot
+  const rad = (w: number, d: number) => Math.min(w, d) / 2 + Math.abs(w - d) / 4;
+  const myR = it ? rad(it.w, it.d) : 0.3; const busy = (q: Pt) => P.objects.some(o => !o.hidden && Math.hypot(o.x - q.x, o.y - q.y) < rad(o.w, o.d) + myR - 0.02);
+  if (busy(p)) { const st = Math.max(FT, myR); let found: Pt | null = null; for (let k = 1; k < 30 && !found; k++) for (const [ax, ay] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]) { const q = { x: p.x + ax * st * k, y: p.y + ay * st * k }; if (!busy(q)) { found = q; break; } } if (found) p = found; }
   const g = 3 * IN; p = { x: Math.round(p.x / g) * g, y: Math.round(p.y / g) * g };
-  plan.placeObject(key, p); renderDock(); openSheetLite();
+  autoDeck(plan.placeObject(key, p)); renderDock(); openSheetLite();
 }
+/** A pool placed on the lawn gets a 4' paver deck around it (not when it already sits in a patio / deck / outdoor area). */
+function autoDeck(o: Obj) { if (!o || CAT_BY_KEY[o.kind]?.shape !== 'pool') return; const P = store.p;
+  const inPoly = (q: Pt, L: Pt[]) => { let c = false; for (let i = 0, j = L.length - 1; i < L.length; j = i++) { const a = L[i], b = L[j]; if ((a.y > q.y) !== (b.y > q.y) && q.x < (b.x - a.x) * (q.y - a.y) / (b.y - a.y) + a.x) c = !c; } return c; };
+  const onSurface = P.rooms.some(r => r.outdoor && inPoly(o, r.pts)) || P.objects.some(n => n !== o && /Patios|Decks/.test(CAT_BY_KEY[n.kind]?.cat || '') && n.h < 0.3 && inPoly(o, objCornersM(n)));
+  if (!onSurface) store.mutate(() => { (o as any).deck = 4 * FT; }); }
 function openSheetLite() { /* keep the canvas visible: just the context toolbar shows; Edit opens full sheet */ }
 
 // ---------- quick room / areas ----------
@@ -1234,7 +1245,7 @@ function poolFields(o: Obj, M: (fn: () => void) => void) {
   return h('div', {}, sec('Pool details'),
     h('div', { class: 'row wrap' }, ...[['rect', 'Rectangle'], ['free', 'Freeform'], ['L', 'L-shape'], ['kidney', 'Kidney']].map(([k, l]) => h('button', { class: 'chip' + (sh === k ? ' on' : ''), onclick: () => M(() => { q.shape = k; }) }, l))),
     row(lenField('Shallow end', d1, v => M(() => { q.depth1 = v; }), 0.05), lenField('Deep end', d2, v => M(() => { q.depth2 = v; }), 0.05), numField('Steps', q.steps ?? 1, v => M(() => { q.steps = Math.max(0, Math.round(v)); }), 'sets')),
-    row(toggle('Attached spa', !!q.spa, v => M(() => { q.spa = v; }))),
+    row(toggle('Attached spa', !!q.spa, v => M(() => { q.spa = v; })), lenField('Paver deck around (0 = none)', q.deck ?? 0, v => M(() => { q.deck = Math.max(0, v); }), 0.3)),
     h('p', { class: 'muted' }, `About ${Math.round(st.gal).toLocaleString()} gallons · water area ${Math.round(st.sf)} sq ft · dig ≈ ${st.cy.toFixed(1)} cu yd (1 ft over-dig around and below)`));
 }
 export function poolStats(o: Obj) { const q: any = o; const k = q.shape === 'free' || (!q.shape && o.kind !== 'pool-rect') ? 0.85 : q.shape === 'kidney' ? 0.8 : q.shape === 'L' ? 0.75 : 1; const L = o.w / FT, W = o.d / FT; const avg = ((q.depth1 ?? 3.5 * FT) + (q.depth2 ?? 6 * FT)) / 2 / FT; const sf = L * W * k; return { sf, gal: sf * avg * 7.48 + (q.spa ? 600 : 0), cy: ((L + 2) * (W + 2) * k * (avg + 1)) / 27 + (q.spa ? 3 : 0) }; }
@@ -1351,3 +1362,13 @@ if (window.visualViewport) { const vv = window.visualViewport; const upd = () =>
 document.addEventListener('focusin', e => { const t = e.target as HTMLElement; if (t.matches?.('input,textarea')) setTimeout(() => t.scrollIntoView({ block: 'center', behavior: 'smooth' }), 300); });
 // prevent iOS page zoom/bounce on the canvas areas
 document.addEventListener('gesturestart', e => e.preventDefault());
+
+// ---- warn when a pool / spa overlaps the house (walls or an indoor room) ----
+{ const warned = new Set<string>();
+  const segX = (a: Pt, b: Pt, c: Pt, d: Pt) => { const o = (p: Pt, q: Pt, r: Pt) => Math.sign((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)); return o(a, b, c) !== o(a, b, d) && o(c, d, a) !== o(c, d, b); };
+  const inPoly = (p: Pt, L: Pt[]) => { let c = false; for (let i = 0, j = L.length - 1; i < L.length; j = i++) { const a = L[i], b = L[j]; if ((a.y > p.y) !== (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) c = !c; } return c; };
+  const clash = (o: Obj) => { const C = objCornersM(o); const P = store.p;
+    for (const w of P.walls) { if (inPoly(w.a, C) || inPoly(w.b, C)) return true; for (let i = 0; i < 4; i++) if (segX(C[i], C[(i + 1) % 4], w.a, w.b)) return true; }
+    return P.rooms.some(r => !r.outdoor && inPoly({ x: o.x, y: o.y }, r.pts)); };
+  store.on(w => { if (w !== 'change') return; for (const o of store.p.objects) { if (!(CAT_BY_KEY[o.kind]?.shape === 'pool' || /^(pool|spa)/.test(o.kind))) continue; const c = clash(o); if (c && !warned.has(o.id)) { warned.add(o.id); toast('⚠️ The pool overlaps the house walls — drag it clear (keep the pool setback from the house too).', 6000); } else if (!c) warned.delete(o.id); } });
+}

@@ -1,6 +1,7 @@
 import { store, polyArea, polyPerimeter, wallLen, roomOutline, FLOORS, Project, TCFG_DEFAULTS, TakeoffCfg, DEFAULT_OPTIONS } from './model';
 import { CAT_BY_KEY, OPENINGS, MATS, HEADER_BY_KEY, headerLen } from './catalog';
 import { FT, IN } from './units';
+import { poolOutline, offsetOutline } from './outline';
 
 export type Unit = 'sq ft' | 'lf' | 'ea' | 'cu yd' | 'tons' | 'pallets';
 export interface Line { key: string; label: string; qty: number; unit: Unit; price: number; waste: number; markup: number; note: string; total: number }
@@ -71,7 +72,9 @@ export function takeoff(P: Project = store.p) {
     else { add('obj:' + o.name, o.name, 1, 'ea'); if (/^(pool|spa)/.test(o.kind)) imperviousSf += A;
       if (CAT_BY_KEY[o.kind]?.shape === 'pool') { const q: any = o; const k = q.shape === 'free' || (!q.shape && o.kind !== 'pool-rect') ? 0.85 : q.shape === 'kidney' ? 0.8 : q.shape === 'L' ? 0.75 : 1; const Lf = o.w / FT, Wf = o.d / FT; const avg = ((q.depth1 ?? 3.5 * FT) + (q.depth2 ?? 6 * FT)) / 2 / FT; const sf = Lf * Wf * k;
         const ex = add('poolexc', 'Pool excavation (1 ft over-dig)', ((Lf + 2) * (Wf + 2) * k * (avg + 1)) / 27 + (q.spa ? 3 : 0), 'cu yd'); if (ex) ex.note = `≈ ${Math.round(sf * avg * 7.48 + (q.spa ? 600 : 0)).toLocaleString()} gallons`;
-        add('poolint', 'Pool interior finish (floor + walls)', sf + 2 * (Lf + Wf) * k * avg, 'sq ft'); add('poolcoping', 'Pool coping', 2 * (Lf + Wf) * Math.sqrt(k), 'lf'); if (q.steps) add('poolsteps', 'Pool step sets', q.steps, 'ea'); if (q.spa) add('spa', 'Attached spa', 1, 'ea'); } }
+        add('poolint', 'Pool interior finish (floor + walls)', sf + 2 * (Lf + Wf) * k * avg, 'sq ft'); add('poolcoping', 'Pool coping', 2 * (Lf + Wf) * Math.sqrt(k), 'lf'); if (q.steps) add('poolsteps', 'Pool step sets', q.steps, 'ea');
+        if (q.deck > 0.05) { const ol = poolOutline(q.shape || CAT_BY_KEY[o.kind]?.init?.shape || 'rect', o.w, o.d); const cop = offsetOutline(ol, 12 * IN); const outer = offsetOutline(cop, q.deck); const dsf = Math.max(0, polyArea(outer) - polyArea(cop)) / SQFT; const per = polyPerimeter(outer) / FT; const wft = Math.round(q.deck / FT * 2) / 2;
+          const dl = add('pooldeck', `Pool deck pavers (${wft}' around the pool)`, dsf, 'sq ft', '', 5); if (dl) dl.note = 'deck ring only — pool and coping cut out'; add('pooldeckbase', 'Paver base for pool deck (4" compacted)', dsf * (4 / 12) / CUYD, 'cu yd', '', 10); add('pooldecksand', 'Bedding sand for pool deck (1")', dsf * (1 / 12) / CUYD, 'cu yd', '', 10); add('pooldeckedge', 'Paver edge restraint (deck outside edge)', per, 'lf', '', 5); add('pooldeckseal', 'Paver sealer (pool deck)', dsf, 'sq ft'); imperviousSf += dsf; } if (q.spa) add('spa', 'Attached spa', 1, 'ea'); } }
   }
   // building footprint = rooms + the walls themselves (outside face); with no rooms drawn, the area inside the walls
   let foot = floorSf + wallFoot; if (!floorSf && P.walls.length) foot = wallFoot; imperviousSf += foot;
