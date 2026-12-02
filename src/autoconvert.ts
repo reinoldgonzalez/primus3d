@@ -606,12 +606,12 @@ export async function analyze(img: CanvasImageSource & { width: number; height: 
             best = Math.max(best, hit / n); } return best; };
         let bestA = 0, bestS = 1, bestH = 0; for (const sg of [1, -1]) for (const [hu, tw] of [[op.a, 1], [op.b, -1]] as const) { const sc = arc(hu, sg, tw, w); if (sc > bestA) { bestA = sc; bestS = sg; bestH = tw; } }
         let dbl = 0; for (const sg of [1, -1]) dbl = Math.max(dbl, Math.min(arc(op.a, sg, 1, w / 2), arc(op.b, sg, -1, w / 2)));
-        const swing = arcMode ? bestA >= 0.75 || dbl >= 0.75 : Math.max(sideP, sideN) > 0.012; flip = arcMode && swing && bestA >= dbl ? bestS < 0 : sideN > sideP;
+        const AT = (globalThis as any).__arcT ?? 0.62; const swing = arcMode ? bestA >= AT || dbl >= AT : Math.max(sideP, sideN) > 0.012; flip = arcMode && swing && bestA >= dbl ? bestS < 0 : sideN > sideP;
         (globalThis as any).__p3dArc?.push({ o: L.o, c: L.c | 0, a: op.a | 0, b: op.b | 0, arc: +bestA.toFixed(2), dbl: +dbl.toFixed(2), old: +Math.max(sideP, sideN).toFixed(3) });
         if (swing) {
           const sgn = flip ? -1 : 1; const leaf = (s: number) => L.o === 'h' ? dens(s - 2, L.c + sgn * ht + (sgn > 0 ? 0 : -r), s + 3, L.c + sgn * ht + (sgn > 0 ? r : 0)) : dens(L.c - sgn * ht + (sgn > 0 ? -r : 0), s - 2, L.c - sgn * ht + (sgn > 0 ? 0 : r), s + 3);
           hingeRight = arcMode && bestA >= dbl ? bestH < 0 : leaf(op.b) > leaf(op.a);
-          const ft = w * mpp / FT; if (L.ext && ft >= 7.5) { kind = 'slider' as any; style = ''; } else if (ft > 4.6 || (arcMode && dbl >= 0.75 && dbl > bestA)) style = 'french'; else style = L.ext ? 'exterior' : 'interior';
+          const ft = w * mpp / FT; if (L.ext && ft >= 7.5) { kind = 'slider' as any; style = ''; } else if (ft > 4.6 || (arcMode && dbl >= AT && dbl > bestA)) style = 'french'; else style = L.ext ? 'exterior' : 'interior';
         } else { const ft = w * mpp / FT; if (L.ext && ft >= 7.5) style = 'garage'; else { kind = 'opening'; style = 'opening'; } }
       }
       dOps.push({ wall: wi, at: (mid - L.a) / k, w: w / k, kind, style, flip, hingeRight, ...(op.syn ? { syn: true } : {}) } as any);
