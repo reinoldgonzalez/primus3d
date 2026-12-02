@@ -7,6 +7,12 @@ import { CAT_BY_KEY, OPENING_BY_KEY, MATS } from './catalog';
 const SZ = 160; const cache = new Map<string, string>(); let R: THREE.WebGLRenderer | null = null; let failed = false;
 const queue: { key: string; img: HTMLImageElement }[] = []; let busy = false;
 let io: IntersectionObserver | null = null;
+// faster thumbnails: one reused scene, async WebP blobs instead of PNG data URLs, a persistent Cache Storage copy (instant on the next visit),
+// time-sliced drawing, and idle pre-drawing of the rest of the open list so scrolling finds them ready.
+const CACHE = 'p3d-thumbs-1'; const store: Promise<Cache | null> = (typeof caches !== 'undefined' ? caches.open(CACHE).catch(() => null) : Promise.resolve(null));
+const later = new Set<string>(); let idleOn = false;
+function sig(key: string) { const it: any = CAT_BY_KEY[key] || OPENING_BY_KEY[key]; const s = JSON.stringify(it ? [it.shape, it.w, it.d, it.h, it.color, it.finish, it.mset, it.init, it.width, it.height, it.sill, it.style, it.kind] : key); let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); }
+const reqFor = (key: string) => new Request(`${location.origin}/__p3d_thumb/${encodeURIComponent(key)}-${sig(key)}`);
 
 function renderer() {
   if (R || failed) return R; try { const cv = document.createElement('canvas'); cv.width = cv.height = SZ; R = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: true, preserveDrawingBuffer: true }); R.setPixelRatio(1); R.setSize(SZ, SZ, false); R.outputColorSpace = THREE.SRGBColorSpace; R.toneMapping = THREE.ACESFilmicToneMapping; R.toneMappingExposure = 1.05; } catch { failed = true; } return R;
@@ -26,27 +32,51 @@ export function modelFor(key: string): THREE.Object3D | null {
   for (const p of openingParts(o, t, H, false)) g.add(p); return g;
 }
 
-function draw(key: string): string {
-  const r = renderer(); if (!r) return ''; const sc = new THREE.Scene();
+let SC: { sc: THREE.Scene; cam: THREE.PerspectiveCamera } | null = null;
+function scene() { if (SC) return SC; const sc = new THREE.Scene();
   sc.add(new THREE.HemisphereLight('#ffffff', '#8a8478', 1.6)); const dl = new THREE.DirectionalLight('#ffffff', 2.2); dl.position.set(3, 6, 4); sc.add(dl); const dl2 = new THREE.DirectionalLight('#dde6ff', 0.6); dl2.position.set(-4, 2, -3); sc.add(dl2);
-  const m = modelFor(key); if (!m) return ''; sc.add(m); const box = new THREE.Box3().setFromObject(m); if (box.isEmpty()) return '';
+  return (SC = { sc, cam: new THREE.PerspectiveCamera(30, 1, 0.01, 100) }); }
+/** Render one item into the shared canvas. Returns false when there is nothing to draw. */
+function drawTo(key: string): boolean {
+  const r = renderer(); if (!r) return false; const { sc, cam } = scene();
+  const m = modelFor(key); if (!m) return false; sc.add(m); const box = new THREE.Box3().setFromObject(m); if (box.isEmpty()) { sc.remove(m); return false; }
   const c = box.getCenter(new THREE.Vector3()), s = box.getSize(new THREE.Vector3()); const rad = Math.max(0.05, s.length() / 2);
   const op = !CAT_BY_KEY[key]; const flat = !op && s.y < 0.25 * Math.max(s.x, s.z);
-  const cam = new THREE.PerspectiveCamera(30, 1, rad / 50, rad * 50); const dir = op ? new THREE.Vector3(0.35, 0.12, 1) : flat ? new THREE.Vector3(0.7, 1.6, 1) : new THREE.Vector3(0.9, 0.62, 1.2);
+  cam.near = rad / 50; cam.far = rad * 50; cam.updateProjectionMatrix(); const dir = op ? new THREE.Vector3(0.35, 0.12, 1) : flat ? new THREE.Vector3(0.7, 1.6, 1) : new THREE.Vector3(0.9, 0.62, 1.2);
   dir.normalize(); const dist = rad / Math.sin((30 / 2) * Math.PI / 180) * 0.92; cam.position.copy(c).addScaledVector(dir, dist); cam.lookAt(c);
-  r.setClearColor(0x000000, 0); r.render(sc, cam); const url = r.domElement.toDataURL('image/png'); disposeTree(m); return url;
+  r.setClearColor(0x000000, 0); r.render(sc, cam); sc.remove(m); disposeTree(m); return true;
+}
+/** Kept for tests / old callers: synchronous PNG data URL. */
+export function draw(key: string): string { return drawTo(key) ? renderer()!.domElement.toDataURL('image/png') : ''; }
+const toBlob = (cv: HTMLCanvasElement) => new Promise<Blob | null>(res => cv.toBlob(b => res(b), 'image/webp', 0.86));
+/** Thumbnail URL for a key: memory → Cache Storage → draw (and save). */
+async function urlFor(key: string): Promise<string> {
+  const u0 = cache.get(key); if (u0 !== undefined) return u0;
+  const st = await store; if (st) { try { const hit = await st.match(reqFor(key)); if (hit) { const u = URL.createObjectURL(await hit.blob()); cache.set(key, u); return u; } } catch { /* ignore */ } }
+  let u = ''; try { if (drawTo(key)) { const b = await toBlob(renderer()!.domElement); if (b) { u = URL.createObjectURL(b); if (st) st.put(reqFor(key), new Response(b, { headers: { 'content-type': b.type } })).catch(() => {}); } } } catch { u = ''; }
+  cache.set(key, u); return u;
 }
 function pump() {
   if (busy) return; busy = true;
-  const step = () => { let n = 0; while (queue.length && n < 3) { const q = queue.shift()!; if (!q.img.isConnected) continue; let u = cache.get(q.key); if (u === undefined) { try { u = draw(q.key); } catch { u = ''; } cache.set(q.key, u); } if (u) { q.img.src = u; q.img.classList.add('ok'); } n++; }
-    if (queue.length) setTimeout(step, 16); else busy = false; };
+  const step = async () => { const t0 = performance.now();
+    while (queue.length && performance.now() - t0 < 14) { const q = queue.shift()!; if (!q.img.isConnected) continue; later.delete(q.key); const u = await urlFor(q.key); if (u) { q.img.src = u; q.img.classList.add('ok'); } }
+    if (queue.length) setTimeout(step, 0); else { busy = false; idle(); } };
   setTimeout(step, 0);
+}
+/** Pre-draw the rest of the list while the phone is idle. */
+function idle() {
+  if (idleOn || !later.size) return; idleOn = true; const ric: any = (window as any).requestIdleCallback || ((f: any) => setTimeout(() => f({ timeRemaining: () => 8 }), 50));
+  const go = (dl: any) => { (async () => { const t0 = performance.now(); while (later.size && !queue.length && performance.now() - t0 < Math.max(6, Math.min(14, dl?.timeRemaining?.() ?? 8))) { const k = later.values().next().value as string; later.delete(k); await urlFor(k); }
+    if (later.size && !queue.length) ric(go); else idleOn = false; })(); };
+  ric(go);
 }
 /** Fill <img data-key> when it scrolls into view. */
 export function observeThumb(img: HTMLImageElement, key: string) {
   const u = cache.get(key); if (u) { img.src = u; img.classList.add('ok'); return; }
   if (!('IntersectionObserver' in window)) { queue.push({ key, img }); pump(); return; }
-  io ||= new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { io!.unobserve(e.target); const im = e.target as HTMLImageElement; queue.push({ key: im.dataset.key!, img: im }); } pump(); }, { rootMargin: '120px' });
-  img.dataset.key = key; io.observe(img);
+  io ||= new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { io!.unobserve(e.target); const im = e.target as HTMLImageElement; queue.push({ key: im.dataset.key!, img: im }); } pump(); }, { rootMargin: '160px' });
+  img.dataset.key = key; io.observe(img); later.add(key); if (!busy) setTimeout(idle, 400);
 }
 export const thumbCount = () => cache.size;
+/** Bench: ms per thumbnail (draw + encode), no caches. */
+export async function thumbBench(keys: string[]) { const t0 = performance.now(); for (const k of keys) { if (drawTo(k)) await toBlob(renderer()!.domElement); } return (performance.now() - t0) / keys.length; }
