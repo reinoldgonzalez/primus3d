@@ -218,6 +218,20 @@ function renderCtx() {
   if (s.kind !== 'background' && s.kind !== 'scan') B('🗑️', 'Delete', () => deleteSel(), 'danger');
   B('✕', 'Done', () => store.select(null));
 }
+/** Break a cabinet run into separate standard boxes (each one can then be resized, recolored or deleted). */
+const RUN_SHAPES = ['cabRun', 'cabRunSink', 'cabRunRange', 'upperRun'];
+function splitRun(o: Obj) {
+  const sh = CAT_BY_KEY[o.kind]?.shape || ''; if (!RUN_SHAPES.includes(sh)) return; const upper = sh === 'upperRun';
+  const fill = (len: number): number[] => { const out: number[] = []; let r = Math.round(len / IN); for (const w of [36, 33, 30, 27, 24, 21, 18, 15, 12, 9]) while (r >= w) { out.push(w); r -= w; } if (r > 0 && out.length) out[out.length - 1] += r; else if (r > 0) out.push(r); return out; };
+  const W = o.w; let parts: { w: number; kind: string }[] = [];
+  const mid = sh === 'cabRunSink' ? { w: 36 * IN, kind: 'sinkbase' } : sh === 'cabRunRange' ? { w: 30 * IN, kind: 'range' } : null;
+  if (mid && W > mid.w) { const side = (W - mid.w) / 2; parts = [...fill(side).map(w => ({ w: w * IN, kind: 'base' })), mid, ...fill(side).reverse().map(w => ({ w: w * IN, kind: 'base' }))]; }
+  else parts = fill(W).map(w => ({ w: w * IN, kind: upper ? 'upper' : 'base' }));
+  const c = Math.cos(o.rot), sn = Math.sin(o.rot); let at = -W / 2; const made: Obj[] = [];
+  for (const p of parts) { const lx = at + p.w / 2; at += p.w; const ci = CAT_BY_KEY[p.kind]; const isApp = p.kind === 'range';
+    made.push({ id: uid(), kind: p.kind, name: isApp ? ci.name : `${upper ? 'Upper' : p.kind === 'sinkbase' ? 'Sink base' : 'Base'} cabinet ${Math.round(p.w / IN)}"`, x: o.x + lx * c, y: o.y + lx * sn, w: p.w, d: isApp ? ci.d : o.d, h: isApp ? ci.h : o.h, elev: o.elev, rot: o.rot, color: isApp ? ci.color : o.color, finish: isApp ? ci.finish : o.finish, ...(isApp ? {} : { mat: o.mat }) } as Obj); }
+  store.mutate(P => { P.objects = P.objects.filter(q => q.id !== o.id); P.objects.push(...made); }); store.select({ kind: 'object', id: made[0].id }); toast(`Split into ${made.length} pieces — tap any one to change it.`);
+}
 function duplicate() {
   const s = store.sel; if (!s) return; const it = findSel(store.p, s); const off = 2 * FT;
   if (s.kind === 'object') { const o = { ...it, id: uid(), x: it.x + off, y: it.y + off }; store.mutate(p => p.objects.push(o)); store.select({ kind: 'object', id: o.id }); }
@@ -358,6 +372,7 @@ function renderProps() {
       CAT_BY_KEY[o.kind]?.shape === 'pool' ? poolFields(o, M) : null,
       matChips(o, M),
       sec('Color'), swatches(o.color, c => M(() => { o.color = c; })),
+      RUN_SHAPES.includes(cat?.shape || '') ? row(h('button', { class: 'btn', onclick: () => splitRun(o) }, '✂️ Split into separate cabinets')) : null,
       row(h('button', { class: 'btn', onclick: () => cat && M(() => { o.w = cat.w; o.d = cat.d; o.h = cat.h; }) }, 'Reset size'), h('button', { class: 'btn', onclick: () => M(() => { o.elev = 0; }) }, 'Drop to floor'), h('button', { class: 'btn', onclick: duplicate }, 'Duplicate'), h('button', { class: 'btn danger', onclick: deleteSel }, 'Delete')));
   } else if (s.kind === 'measure') {
     const L = Math.hypot(it.b.x - it.a.x, it.b.y - it.a.y, it.b.z - it.a.z);
@@ -527,7 +542,8 @@ function catAll(): CatEntry[] {
   if (catEntries) return catEntries;
   const ops = OPENINGS.map(o => ({ key: o.key, cat: o.cat, name: o.name, icon: o.icon, op: true, words: '', size: `${fmtLen(o.width, { short: true })} × ${fmtLen(o.height, { short: true })}` }));
   const objs = CATALOG.map(c => ({ key: c.key, cat: c.cat, name: c.name, icon: c.icon, op: false, words: '', size: `${fmtLen(c.w, { short: true })} × ${fmtLen(c.d, { short: true })}` }));
-  catEntries = [...ops, ...objs].map(x => ({ ...x, words: (x.name + ' ' + x.cat + ' ' + groupOf(x.cat) + ' ' + ((CAT_BY_KEY[x.key] as any)?.tags || (OPENINGS.find(o => o.key === x.key) as any)?.tags || '') + ' ' + x.key.replace(/-/g, ' ')).toLowerCase() }));
+  catEntries = [...ops, ...objs].map(x => ({ ...x, group: groupOf(x.cat).toLowerCase(), words: (x.name + ' ' + x.cat + ' ' + ((CAT_BY_KEY[x.key] as any)?.tags || (OPENINGS.find(o => o.key === x.key) as any)?.tags || '') + ' ' + x.key.replace(/-/g, ' ')).toLowerCase() }));
+  for (const e of catEntries as any[]) e.tokens = e.words.split(/[^a-z0-9#½¼¾]+/).filter(Boolean);
   return catEntries;
 }
 let thumbsMod: typeof import('./thumbs') | null = null;
@@ -545,7 +561,7 @@ function catalogBody(cat: string, docked: boolean) {
     if (cats && !q) { chips.append(h('button', { class: 'tab' + (!curCat ? ' on' : ''), onclick: () => { curCat = ''; draw(); } }, 'All')); for (const c of cats) { const n = all.filter(x => x.cat === c).length; if (n) chips.append(h('button', { class: 'tab' + (c === curCat ? ' on' : ''), onclick: () => { curCat = c; draw(); } }, c, h('span', { class: 'n' }, String(n)))); } }
     chips.style.display = cats && !q ? '' : 'none';
     let list: CatEntry[];
-    if (q) { const ws = q.toLowerCase().split(/\s+/).filter(Boolean); list = all.filter(x => ws.every(w => x.words.includes(w))); }
+    if (q) { const ws = q.toLowerCase().split(/\s+/).filter(Boolean); const sing = (w: string) => w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w; list = all.filter((x: any) => ws.every(w => w === x.group || x.tokens.some((t: string) => t.startsWith(sing(w))))); }
     else if (group === 'Recent') list = rec.map(k => all.find(x => x.key === k)!).filter(Boolean);
     else if (group === 'Favorites') list = fav.map(k => all.find(x => x.key === k)!).filter(Boolean);
     else list = all.filter(x => curCat ? x.cat === curCat : cats?.includes(x.cat)).sort((a, b) => (cats?.indexOf(a.cat) ?? 0) - (cats?.indexOf(b.cat) ?? 0));
@@ -589,8 +605,9 @@ function openCatalog(cat = '') {
 function dropItem(key: string, cx: number, cy: number) {
   const op = OPENINGS.find(o => o.key === key); const pc = plan.canvas.getBoundingClientRect(); const onPlan = view !== '3d' && cx >= pc.left && cx <= pc.right && cy >= pc.top && cy <= pc.bottom && pc.width > 0;
   const r = getList(RECENT_KEY).filter(k => k !== key); r.unshift(key); localStorage.setItem(RECENT_KEY, JSON.stringify(r.slice(0, 16)));
-  if (!onPlan) { pickItem(key, !!op); return; }
-  const p = plan.toWorld(cx - pc.left, cy - pc.top);
+  let p: Pt | null = onPlan ? plan.toWorld(cx - pc.left, cy - pc.top) : null;
+  if (!p) { const vc = v3.renderer.domElement.getBoundingClientRect(); if (vc.width && cx >= vc.left && cx <= vc.right && cy >= vc.top && cy <= vc.bottom) p = v3.groundAt(cx - vc.left, cy - vc.top); } // 3D: where the cursor ray hits the ground
+  if (!p) { pickItem(key, !!op); return; }
   if (op) { plan.openingPreset = key; plan.placeOpening(op.kind, p); }
   else { const g = IN; plan.placeObject(key, { x: Math.round(p.x / g) * g, y: Math.round(p.y / g) * g }); }
   renderDock();
@@ -600,6 +617,12 @@ function pickItem(key: string, isOpening: boolean) {
   if (isOpening) { const o = OPENINGS.find(x => x.key === key)!; setView('plan'); plan.openingPreset = key; plan.setTool(o.kind); renderDock(); updateHint(); toast('Tap on a wall to place: ' + o.name); return; }
   // place at the center of the current plan view (or 3D target)
   let p: Pt = view === '3d' ? { x: v3.controls.target.x, y: v3.controls.target.z } : { x: plan.v.cx, y: plan.v.cy };
+  const it = CAT_BY_KEY[key]; const P = store.p;
+  // outdoor things (pools, decks, pavers…) dropped in the middle of the house go just outside it instead
+  if (it && groupOf(it.cat) === 'Outdoor' && P.walls.length && !it.lotAlign) { const xs = P.walls.flatMap(w => [w.a.x, w.b.x]), ys = P.walls.flatMap(w => [w.a.y, w.b.y]); const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    if (p.x > x0 && p.x < x1 && p.y > y0 && p.y < y1) p = { x: (x0 + x1) / 2, y: y1 + it.d / 2 + 2 * FT }; }
+  // don't stack repeat taps on one spot: step 1 ft down-right until the spot is free
+  for (let k = 0; k < 40 && P.objects.some(o => Math.hypot(o.x - p.x, o.y - p.y) < 0.25); k++) p = { x: p.x + FT, y: p.y + FT };
   const g = 3 * IN; p = { x: Math.round(p.x / g) * g, y: Math.round(p.y / g) * g };
   plan.placeObject(key, p); renderDock(); openSheetLite();
 }
@@ -921,7 +944,7 @@ async function autoConvert(f: File, forcePage = 0, forceCrop = false) {
     const ppi = res.pdfScale ? 72 * res.pdfScale * (cr.sc || 1) : 0; lastPpi = ppi;
     if (det.scaleFrom === 'guess' && ppi && res.texts?.length) { const sm = /SCALE\s*:?\s*(\d+)\s*\/\s*(\d+)\s*["”″]?\s*=\s*1\s*['’′]/i.exec(res.texts.map(t => t.str).join(' ')); if (sm) { const sIn = +sm[1] / +sm[2]; if (sIn > 0.05 && sIn <= 1) { det.mpp = FT / (sIn * ppi); det.scaleFrom = 'area'; det.scaleNote = `from the sheet's scale note (${sm[1]}/${sm[2]}" = 1') — please check one wall`; } } }
     if (det.walls.length) { // read the BUILDING AREA table: cross-check, and size the house from it when no dimension was readable
-      try { say('Reading the area table…'); const T = await readAreaTable(pre.cv, cr.box, say); (det as any).areaTable = T; if (det.scaleFrom !== 'guess') throw 0; const target = T ? (T.ac && T.garage ? T.ac + T.garage : T.underRoof ? T.underRoof - (T.lanai || 0) - (T.entry || 0) : 0) : 0; const px = footprintPx(det);
+      try { say('Reading the area table…'); const T = await readAreaTable(pre.cv, cr.box, say); (det as any).areaTable = T; if (det.scaleFrom !== 'guess') throw 0; const target = T ? (T.ac && T.garage ? T.ac + T.garage + (T.entry || 0) : T.underRoof ? T.underRoof - (T.lanai || 0) : 0) : 0; const px = footprintPx(det);
         if (T && target > 300 && px > 0) { const m = Math.sqrt(target * FT * FT / px); if (m / det.mpp > 0.5 && m / det.mpp < 2) { det.mpp = m; det.scaleFrom = 'area'; det.scaleNote = `from the plan's area table (${T.text} sq ft) — please check one wall`; } } } catch (e) { if (e) console.warn(e); }
     }
     const blob: Blob = cv !== raw0 ? await new Promise(r => cv.toBlob(b => r(b!), 'image/jpeg', 0.9)) : res.blob;
@@ -1013,8 +1036,8 @@ function renderReviewBar() {
       h('button', { class: 'btn', onclick: async () => { const s = await prompt('Dimension', 'What does it say?', d.askDim!.text, 'Examples: 52\' 0"  ·  52-0'); const v = s ? parseLen(s) : 0; if (v) scaleFromDim(v, d.askDim!.px, `${fmtLen(v)}, typed by you`); } }, '✏️ Fix number'),
       h('button', { class: 'btn', onclick: () => pickDimUI() }, 'Other')))) : null,
     review.needScale ? h('div', { class: 'warn' }, `⚠️ Scale not confirmed (${d.scaleNote.replace(/ — please.*$/, '')}). Tap a wall and type its real length${longest && d.dims.length >= 2 && longest.m < 25 ? ` (longest dimension read: ${longest.text})` : ' — e.g. the overall width written on the plan'}.`) : h('div', { class: 'ok' }, `✓ Scale ${d.scaleNote}`),
-    (d as any).areaTable ? (() => { const T = (d as any).areaTable; const now = Math.round(footprintPx(d) * d.mpp * d.mpp / (FT * FT)); const tgt = T.ac && T.garage ? T.ac + T.garage : T.underRoof ? T.underRoof - (T.lanai || 0) - (T.entry || 0) : 0; const off = tgt ? now / tgt - 1 : 0;
-      return h('small', { class: Math.abs(off) > 0.15 ? 'warn' : '' }, `Plan's area table: ${T.text} sq ft · closed-in area of the walls now: ${now.toLocaleString()} sq ft${tgt ? (Math.abs(off) > 0.15 ? ` — ${Math.round(off * 100)}% off the table's ${tgt.toLocaleString()} (A/C + garage), check the scale` : ` ✓ matches the table's ${tgt.toLocaleString()} (A/C + garage) within ${Math.max(1, Math.round(Math.abs(off) * 100))}%`) : ''}`); })() : null,
+    (d as any).areaTable ? (() => { const T = (d as any).areaTable; const now = Math.round(footprintPx(d) * d.mpp * d.mpp / (FT * FT)); const tgt0 = T.ac && T.garage ? T.ac + T.garage + (T.entry || 0) : T.underRoof ? T.underRoof - (T.lanai || 0) : 0; const ur = T.underRoof || (tgt0 && T.lanai ? tgt0 + T.lanai : 0); const useUr = !!ur && Math.abs(now / ur - 1) < Math.abs(now / (tgt0 || 1) - 1); const tgt = useUr ? ur : tgt0; const off = tgt ? now / tgt - 1 : 0;
+      return h('small', { class: Math.abs(off) > 0.15 ? 'warn' : '' }, `Plan's area table: ${T.text} sq ft · closed-in area of the walls now: ${now.toLocaleString()} sq ft${tgt ? (Math.abs(off) > 0.15 ? ` — ${Math.round(off * 100)}% off the table's ${tgt.toLocaleString()} (${useUr ? 'under roof, incl. lanai' : 'A/C + garage' + (T.entry ? ' + entry' : '')}), check the scale or close the gaps in the outside walls` : ` ✓ matches the table's ${tgt.toLocaleString()} (${useUr ? 'under roof, incl. lanai' : 'A/C + garage' + (T.entry ? ' + entry' : '')}) within ${Math.max(1, Math.round(Math.abs(off) * 100))}%`) : ''}`); })() : null,
     d.walls.length > 120 ? h('div', { class: 'warn' }, `⚠️ ${d.walls.length} wall pieces — this drawing is busy (scan, hatching or notes). Tip: screenshot only the floor plan and upload that, or tap Undo and trace it: 📏 set the scale, then Draw walls over it.`) : null,
     d.elevations ? h('div', { class: 'warn' }, '⚠️ This page has elevation drawings (side views). Only floor-plan lines become walls — for best results upload the floor plan page by itself.') : null,
     d.ceiling ? h('small', {}, `Walls set to ${fmtLen(d.ceiling, { short: true })} (ceiling height read from the plan)`) : null,

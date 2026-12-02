@@ -176,6 +176,8 @@ export class View3D {
     this.camera.updateProjectionMatrix();
   }
   modelCenter() { const b = new THREE.Box3().setFromObject(this.model); if (this.scanObj && store.p.scan?.visible) b.union(new THREE.Box3().setFromObject(this.scanHolder)); return b.isEmpty() ? new THREE.Vector3() : b.getCenter(new THREE.Vector3()); }
+  /** Point on the ground (y = 0) under a canvas pixel, in plan coordinates, or null when the ray misses. */
+  groundAt(sx: number, sy: number): { x: number; y: number } | null { const r = this.renderer.domElement.getBoundingClientRect(); const ndc = new THREE.Vector2((sx / r.width) * 2 - 1, -(sy / r.height) * 2 + 1); const rc = new THREE.Raycaster(); rc.setFromCamera(ndc, this.camera); const hit = new THREE.Vector3(); return rc.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hit) ? { x: hit.x, y: hit.z } : null; }
   fitView() {
     if (this.needsBuild) this.build();
     const b = new THREE.Box3().setFromObject(this.model); if (this.scanObj && store.p.scan?.visible) b.union(new THREE.Box3().setFromObject(this.scanHolder));

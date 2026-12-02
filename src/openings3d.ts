@@ -28,6 +28,12 @@ export function openingParts(o: Opening, t: number, wallH: number, showHeader: b
   const cw = 3.25 * IN, ct = 0.75 * IN, side = o.flip ? -1 : 1;
   // casing on both faces (not garage outside)
   for (const zf of [t / 2 + ct / 2, -t / 2 - ct / 2]) { out.push(B(cw, H + cw, ct, trim, -W / 2 - cw / 2, o.sill, zf), B(cw, H + cw, ct, trim, W / 2 + cw / 2, o.sill, zf), B(W + 2 * cw, cw, ct, trim, 0, top, zf)); if (o.kind === 'window') out.push(B(W + 2 * cw + 2 * IN, 1 * IN, 3 * IN, trim, 0, o.sill - 1 * IN, zf + Math.sign(zf) * 1 * IN)); }
+  if (st === 'arch') { // fill the top corners of the opening so it reads as a round-top arch
+    const rise = Math.min(W / 2, H * 0.3); const sh = new THREE.Shape(); sh.moveTo(-W / 2, 0); sh.lineTo(-W / 2, rise); sh.lineTo(W / 2, rise); sh.lineTo(W / 2, 0);
+    const N = 24; for (let k = 0; k <= N; k++) { const a = Math.PI * k / N; sh.lineTo(W / 2 * Math.cos(a), rise * Math.sin(a)); }
+    const g = new THREE.ExtrudeGeometry(sh, { depth: t, bevelEnabled: false }); g.translate(0, 0, -t / 2); const m = new THREE.Mesh(g, M('#f4f1ea', 0.9)); m.position.y = top - rise; out.push(m);
+    for (const zf of [t / 2 + ct / 2, -t / 2 - ct / 2]) { const pts: THREE.Vector3[] = []; for (let k = 0; k <= N; k++) { const a = Math.PI * k / N; pts.push(new THREE.Vector3(W / 2 * Math.cos(a), top - rise + rise * Math.sin(a), zf)); } out.push(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 32, 1 * IN, 6, false), trim)); }
+  }
   if (o.kind === 'window') {
     const y0 = o.sill;
     if (st === 'single-hung' || st === 'double-hung') { const hh = H / 2; out.push(grp(glassPanel(W, hh + 1 * IN, frame, glass), 0, y0, 0.8 * IN), grp(glassPanel(W, hh + 1 * IN, frame, glass), 0, y0 + hh - 1 * IN, -0.8 * IN)); if (st === 'double-hung') out.push(B(W * 0.12, 0.6 * IN, 0.8 * IN, M('#c9ccd0', 0.3, 0.8), 0, y0 + hh + 0.5 * IN, 1.8 * IN)); }

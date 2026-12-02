@@ -50,8 +50,13 @@ export function takeoff(P: Project = store.p) {
   }
   for (const o of P.openings) { const it = OPENINGS.find(x => x.style === (o.style || '') && x.kind === o.kind); const nm = (it?.name.replace(/\s*\d.*$/, '') || o.kind) + ` ${Math.round(o.width / IN)}"x${Math.round(o.height / IN)}"`; add('op:' + nm, nm, 1, 'ea');
     if (o.header && HEADER_BY_KEY[o.header]) { const hd = HEADER_BY_KEY[o.header]; const l = add('hdr:' + o.header, `Header ${hd.name}`, headerLen(o.width, o.header) / FT, 'lf'); if (l) { const L: any = l; L.n = (L.n || 0) + 1; l.note = `${L.n} opening${L.n > 1 ? 's' : ''} · cut length incl. bearing`; } } }
+  // a pool (or spa) sitting in a paver / concrete / deck object is cut out of that surface
+  const pools = P.objects.filter(q => CAT_BY_KEY[q.kind]?.shape === 'pool' || /^spa/.test(q.kind));
+  const poolCut = (o: any) => { const it = CAT_BY_KEY[o.kind]; if (!it || !/Patios|Decks|Driveways/.test(it.cat) && !['pavers', 'slab', 'deck', 'walkway', 'pad', 'driveway'].includes(o.kind)) return 0; let cut = 0; const c = Math.cos(o.rot), sn = Math.sin(o.rot);
+    for (const q of pools) { if (q === o) continue; const lx = (q.x - o.x) * c + (q.y - o.y) * sn, ly = -(q.x - o.x) * sn + (q.y - o.y) * c; if (Math.abs(lx) > o.w / 2 || Math.abs(ly) > o.d / 2) continue; const sh = (q as any).shape ?? CAT_BY_KEY[q.kind]?.init?.shape; const k = CAT_BY_KEY[q.kind]?.fp === 'circle' ? Math.PI / 4 : sh === 'free' ? 0.85 : sh === 'kidney' ? 0.8 : sh === 'L' ? 0.75 : 1; cut += q.w * q.d * k; }
+    return cut / SQFT; };
   for (const o of P.objects) {
-    const it = CAT_BY_KEY[o.kind]; const A = (o.w * o.d) / SQFT; const per = 2 * (o.w + o.d) / FT;
+    const it = CAT_BY_KEY[o.kind]; const A = Math.max(0, (o.w * o.d) / SQFT - poolCut(o)); const per = 2 * (o.w + o.d) / FT;
     if (o.kind === 'sod') hardscape('grass', A, per, 'Sod');
     else if (o.kind === 'pavers' || o.kind === 'walkway') hardscape('pavers', A, per, 'Pavers');
     else if (o.kind === 'slab' || o.kind === 'driveway' || o.kind === 'pad') hardscape('concrete', A, per, 'Concrete flatwork');
