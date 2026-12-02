@@ -5,7 +5,12 @@ import { poolOutline, offsetOutline } from './outline';
 import { roofTakeoff } from './roof';
 
 export type Unit = 'sq ft' | 'lf' | 'ea' | 'cu yd' | 'tons' | 'pallets';
-export interface Line { key: string; label: string; qty: number; unit: Unit; price: number; waste: number; markup: number; note: string; total: number }
+export interface Line { key: string; label: string; qty: number; unit: Unit; price: number; waste: number; markup: number; note: string; total: number; /** material $/unit */ mat: number; /** labor $/unit */ labor: number; matTotal: number; laborTotal: number; /** where the price came from */ from: '' | 'job' | 'book' }
+// ---- price book: the contractor's own material + labor rates per takeoff line, kept on this device and used on every job ----
+export interface PBEntry { mat?: number; labor?: number; label?: string; unit?: string }
+const PB = 'p3d-pricebook';
+export function priceBook(): Record<string, PBEntry> { try { return JSON.parse(localStorage.getItem(PB) || '{}'); } catch { return {}; } }
+export function savePriceBook(b: Record<string, PBEntry>) { localStorage.setItem(PB, JSON.stringify(b)); }
 const SQFT = FT * FT;
 const CUYD = 27; // cu ft per cu yd
 
@@ -14,11 +19,12 @@ const DEFAULT_WASTE: Record<string, number> = { pavers: 5, travertine: 7, tile: 
 
 /** Quantities straight from the drawing + the user's own unit prices. No invented prices: everything defaults to $0. */
 export function takeoff(P: Project = store.p) {
-  const prices = P.prices || {}; const lc = P.lineCfg || {}; const C = cfg(P); const lines: Line[] = []; const gm = +P.markup || 0;
+  const prices = P.prices || {}; const book = priceBook(); const lc = P.lineCfg || {}; const C = cfg(P); const lines: Line[] = []; const gm = +P.markup || 0;
   const add = (key: string, label: string, qty: number, unit: Unit, note = '', waste0 = 0) => {
     if (!(qty > 0)) return; const ex = lines.find(l => l.key === key);
     if (ex) { ex.qty += qty; return ex; }
-    const l: Line = { key, label, qty, unit, price: +prices[key] || 0, waste: lc[key]?.waste ?? waste0, markup: lc[key]?.markup ?? gm, note, total: 0 }; lines.push(l); return l;
+    const bk = book[key] || {}; const jm = +prices[key] || 0, jl = P.labor?.[key]; const mat = jm || +(bk.mat || 0), labor = jl != null && jl > 0 ? +jl : +(bk.labor || 0);
+    const l: Line = { key, label, qty, unit, price: mat + labor, mat, labor, matTotal: 0, laborTotal: 0, from: jm || (jl || 0) > 0 ? 'job' : mat + labor ? 'book' : '', waste: lc[key]?.waste ?? waste0, markup: lc[key]?.markup ?? gm, note, total: 0 }; lines.push(l); return l;
   };
   const cy = (sf: number, inches: number) => sf * inches / 12 / CUYD;
   let wallLf = 0, wallSf = 0;
@@ -88,10 +94,12 @@ export function takeoff(P: Project = store.p) {
   for (const l of lines) {
     if (l.unit === 'cu yd' || l.unit === 'tons') l.qty = Math.round(l.qty * 100) / 100; else l.qty = Math.round(l.qty * 10) / 10;
     if (l.waste && !l.note) l.note = `+${l.waste}% waste → ${Math.round(l.qty * (1 + l.waste / 100) * 10) / 10} ${l.unit}`;
-    l.total = l.qty * (1 + l.waste / 100) * l.price * (1 + l.markup / 100);
+    // sod's key/unit changed above: re-read its rates
+    if (l.key === 'sod' && l.unit === 'pallets') { const bk = book.sod || {}; l.mat = +prices.sod || +(bk.mat || 0); l.labor = (P.labor?.sod || 0) > 0 ? +P.labor!.sod : +(bk.labor || 0); l.price = l.mat + l.labor; }
+    l.matTotal = l.qty * (1 + l.waste / 100) * l.mat * (1 + l.markup / 100); l.laborTotal = l.qty * l.labor * (1 + l.markup / 100); l.total = l.matTotal + l.laborTotal;
   }
-  const total = lines.reduce((s, l) => s + l.total, 0);
-  return { lines, total, wallLf, floorSf, outdoorSf, curbLf, imperviousSf, footprintSf: foot };
+  const total = lines.reduce((s, l) => s + l.total, 0); const matTotal = lines.reduce((s, l) => s + l.matTotal, 0), laborTotal = lines.reduce((s, l) => s + l.laborTotal, 0);
+  return { lines, total, matTotal, laborTotal, wallLf, floorSf, outdoorSf, curbLf, imperviousSf, footprintSf: foot };
 }
 export function options(P: Project = store.p) { return (P.options && P.options.length ? P.options : DEFAULT_OPTIONS); }
 export function optionPrice(o: { factor: number; price?: number | null }, base: number) { return o.price != null && o.price > 0 ? o.price : base * (o.factor || 1); }

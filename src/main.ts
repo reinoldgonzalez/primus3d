@@ -15,7 +15,7 @@ import { shareUrl, decodeProject, getBiz, setBiz } from './share';
 import { exportPNG, exportPDF, shareOrDownload, renderPlanCanvas, exportPermitPDF, download } from './export';
 import { exportDXF } from './dxf';
 import { CATALOG, CATEGORIES, OPENINGS, CAT_BY_KEY, PAINTS, FINISHES, MATS, HEADERS, HEADER_BY_KEY, autoHeader, CAT_GROUPS, groupOf } from './catalog';
-import { takeoff, money, cfg, options, optionPrice, priceLists, savePriceList } from './takeoff';
+import { takeoff, money, cfg, options, optionPrice, priceLists, savePriceList, priceBook, savePriceBook } from './takeoff';
 import { TEMPLATES } from './templates';
 import { $, h, toast, modal, prompt, closeModal, fileBtn, deskWords } from './ui';
 
@@ -396,13 +396,28 @@ function renderTotals() {
   const items = P.objects.length + P.openings.length; if (items) parts.push(`${items} items`);
   const el = $('#totals'); el.innerHTML = ''; el.append(h('span', {}, parts.join(' · ') || 'Nothing drawn yet'), h('button', { class: 'tot', onclick: () => openTakeoff() }, t.total ? money(t.total) : '$ Set prices'));
 }
+/** Price book: your material + labor $ per unit for every takeoff line, saved on this device and used on every job (a job's own prices override it). */
+async function priceBookMenu() {
+  const book = priceBook(); const t = takeoff(); const keys = [...new Set([...t.lines.map(l => l.key), ...Object.keys(book)])];
+  const info = (k: string) => { const l = t.lines.find(x => x.key === k); return { label: l?.label || book[k]?.label || k, unit: l?.unit || book[k]?.unit || '' }; };
+  const inp = (k: string, f: 'mat' | 'labor') => { const i = h('input', { class: 'inp sm', inputmode: 'decimal', 'aria-label': `${info(k).label} ${f}`, value: book[k]?.[f] ? String(book[k][f]) : '', placeholder: '$' }) as HTMLInputElement;
+    i.addEventListener('change', () => { const v = parseFloat(i.value.replace(/[$,]/g, '')) || 0; const e = (book[k] ||= {}); e[f] = v; const nf = info(k); e.label = nf.label; e.unit = nf.unit; savePriceBook(book); store.emit('change'); }); return i; };
+  const tbl = h('table', { class: 'tk cards pbook' }, h('tr', { class: 'hd' }, h('th', {}, 'Item'), h('th', {}, 'Unit'), h('th', {}, 'Material $/unit'), h('th', {}, 'Labor $/unit')));
+  for (const k of keys) { const nf = info(k); tbl.append(h('tr', { 'data-k': k }, h('td', { class: 'it' }, nf.label), h('td', { 'data-l': 'Unit' }, nf.unit), h('td', { 'data-l': 'Material' }, inp(k, 'mat')), h('td', { 'data-l': 'Labor' }, inp(k, 'labor')))); }
+  const body = h('div', {}, h('p', { class: 'muted' }, 'Your own rates, kept on this device and filled in on every job. Prices typed on a job override the book for that job. Labor is not marked up for waste.'),
+    keys.length ? h('div', { class: 'tkwrap' }, tbl) : h('p', {}, 'Draw something first: the lines of the takeoff show up here to price.'));
+  const r = await modal('📒 Price book', body, [{ label: 'Close', value: null }, { label: 'Copy this job’s prices into the book', value: 'copy' }, { label: 'Back to estimate', primary: true, value: 'tk' }], { wide: true });
+  if (r === 'copy') { const P = store.p; for (const l of t.lines) { const e = (book[l.key] ||= {}); if (+P.prices[l.key]) e.mat = +P.prices[l.key]; if ((P.labor?.[l.key] || 0) > 0) e.labor = P.labor![l.key]; e.label = l.label; e.unit = l.unit; } savePriceBook(book); toast('Saved to your price book'); return priceBookMenu(); }
+  if (r === 'tk') openTakeoff();
+}
 async function openTakeoff() {
   const t = takeoff(); const P = store.p; const lc = () => (P.lineCfg ||= {});
   const num = (v: number | string, set: (n: number) => void, ph = '', cls = 'inp sm') => { const i = h('input', { class: cls, inputmode: 'decimal', value: v === '' || v == null ? '' : String(v), placeholder: ph }) as HTMLInputElement; i.addEventListener('change', () => { store.mutate(() => set(parseFloat(i.value) || 0)); openTakeoff(); }); return i; };
-  const tbl = h('table', { class: 'tk cards' }, h('tr', { class: 'hd' }, h('th', {}, 'Item'), h('th', {}, 'Qty'), h('th', {}, '$ / unit'), h('th', {}, 'Waste %'), h('th', {}, 'Markup %'), h('th', {}, 'Total')));
+  const tbl = h('table', { class: 'tk cards' }, h('tr', { class: 'hd' }, h('th', {}, 'Item'), h('th', {}, 'Qty'), h('th', {}, 'Material $/unit'), h('th', {}, 'Labor $/unit'), h('th', {}, 'Waste %'), h('th', {}, 'Markup %'), h('th', {}, 'Total')));
   for (const l of t.lines) {
     tbl.append(h('tr', {}, h('td', { class: 'it' }, l.label, l.note ? h('div', { class: 'tnote' }, l.note) : null), h('td', { class: 'nw', 'data-l': 'Qty' }, `${l.qty} ${l.unit}`),
-      h('td', { 'data-l': '$ / unit' }, num(l.price || '', v => { P.prices[l.key] = v; }, '$')), h('td', { 'data-l': 'Waste %' }, num(l.waste, v => { (lc()[l.key] ||= {}).waste = v; })), h('td', { 'data-l': 'Markup %' }, num(l.markup, v => { (lc()[l.key] ||= {}).markup = v; })),
+      h('td', { 'data-l': 'Material $/unit' }, num(+P.prices[l.key] || '', v => { P.prices[l.key] = v; }, l.from === 'book' && l.mat ? `${l.mat} (book)` : '$')),
+      h('td', { 'data-l': 'Labor $/unit' }, num((P.labor?.[l.key] || 0) > 0 ? P.labor![l.key] : '', v => { (P.labor ||= {})[l.key] = v; }, l.from === 'book' && l.labor ? `${l.labor} (book)` : '$')), h('td', { 'data-l': 'Waste %' }, num(l.waste, v => { (lc()[l.key] ||= {}).waste = v; })), h('td', { 'data-l': 'Markup %' }, num(l.markup, v => { (lc()[l.key] ||= {}).markup = v; })),
       h('td', { class: 'nw tot', 'data-l': 'Total' }, l.price ? money(l.total) : '—')));
   }
   const C = cfg(P); const setC = (k: keyof typeof C) => (v: number) => { P.tcfg = { ...(P.tcfg || {}), [k]: v }; };
@@ -412,14 +427,14 @@ async function openTakeoff() {
   // price lists
   const lists = priceLists(); const sel = h('select', { class: 'inp' }, h('option', { value: '' }, 'Load a saved price list…'), ...Object.keys(lists).map(n => h('option', { value: n }, n))) as HTMLSelectElement;
   sel.addEventListener('change', () => { const L = lists[sel.value]; if (!L) return; store.mutate(p => { p.prices = { ...L.prices }; p.lineCfg = { ...L.lineCfg }; p.markup = L.markup; }); toast('Prices loaded: ' + sel.value); openTakeoff(); });
-  const plRow = h('div', { class: 'row wrap' }, sel, h('button', { class: 'btn', onclick: async () => { const n = await prompt('Save price list', 'Name for this price list (e.g. “2027 pavers”)', ''); if (n) { savePriceList(n, store.p); toast('Saved. Use it on any project.'); } openTakeoff(); } }, '💾 Save prices as list'));
+  const plRow = h('div', { class: 'row wrap' }, h('button', { class: 'btn', onclick: () => { closeModal(); void priceBookMenu(); } }, '📒 Price book (material + labor)'), sel, h('button', { class: 'btn', onclick: async () => { const n = await prompt('Save price list', 'Name for this price list (e.g. “2027 pavers”)', ''); if (n) { savePriceList(n, store.p); toast('Saved. Use it on any project.'); } openTakeoff(); } }, '💾 Save prices as list'));
   // good / better / best
   const opts = options(P).map(o => ({ ...o })); const saveOpts = () => store.mutate(p => { p.options = opts; });
   const otbl = h('table', { class: 'tk' }, h('tr', {}, h('th', {}, 'Option'), h('th', {}, 'What is included'), h('th', {}, '× estimate'), h('th', {}, 'Fixed price'), h('th', {}, 'Price')));
   opts.forEach(o => { const nm = h('input', { class: 'inp sm', value: o.name }) as HTMLInputElement; nm.onchange = () => { o.name = nm.value; saveOpts(); }; const ds = h('input', { class: 'inp', value: o.desc }) as HTMLInputElement; ds.onchange = () => { o.desc = ds.value; saveOpts(); };
     otbl.append(h('tr', {}, h('td', {}, nm), h('td', {}, ds), h('td', {}, num(o.factor, v => { o.factor = v || 1; P.options = opts; })), h('td', {}, num(o.price || '', v => { o.price = v || null; P.options = opts; }, 'auto')), h('td', { class: 'nw' }, money(optionPrice(o, t.total))))); });
   const body = h('div', {}, t.lines.length ? h('div', { class: 'tkwrap' }, tbl) : h('p', {}, 'Draw rooms, areas, walls or add items and the quantities show up here automatically.'),
-    h('div', { class: 'row' }, h('label', { class: 'field' }, h('span', {}, 'Default markup % (new lines)'), num(P.markup || 0, v => { P.markup = v; })), h('div', { class: 'field' }, h('span', {}, 'Estimated total'), h('b', { class: 'big' }, money(t.total)))),
+    h('div', { class: 'row' }, h('label', { class: 'field' }, h('span', {}, 'Default markup % (new lines)'), num(P.markup || 0, v => { P.markup = v; })), h('div', { class: 'field' }, h('span', {}, 'Estimated total'), h('b', { class: 'big' }, money(t.total)), t.laborTotal ? h('small', { class: 'muted' }, `Materials ${money(t.matTotal)} · Labor ${money(t.laborTotal)}`) : null)),
     plRow, settings, h('h4', {}, 'Proposal options (good / better / best)'), h('div', { class: 'tkwrap' }, otbl),
     h('p', { class: 'muted' }, 'Prices are yours: type installed prices per unit once, save them as a price list, reuse on every job. Quantities come from the drawing — check them on site.'));
   const r = await modal('Takeoff & estimate', body, [{ label: 'Close', value: null }, { label: '🔗 Customer link', value: 'link' }, { label: '📄 Proposal PDF', primary: true, value: 'pdf' }], { wide: true });
@@ -500,7 +515,7 @@ async function openMenu() {
     I('🏊', 'Add pool + deck + cage + equipment pad', () => poolPreset()), I('🧰', 'Templates', () => templatesMenu()),
     F('📥', 'Open project file (.json)', '.json,application/json', fs => importJSON(fs[0])), I('💾', 'Save project file (.json backup)', () => exportJSON()),
     I('📏', `Units: ${getUnits() === 'imperial' ? 'feet & inches' : 'metric'} (tap to switch)`, () => { const u = getUnits() === 'imperial' ? 'metric' : 'imperial'; setUnits(u); store.mutate(p => { p.units = u; }); }),
-    I('🏢', 'Business info (proposals & customer links)', () => bizMenu()), I('📄', 'Contract terms: payment schedule + Florida notices', () => contractMenu()), I('🛖', 'Roof: hip / gable, pitch, overhang', () => roofMenu()), I('☀️', 'Display: sunlight mode & text size', () => displayMenu()),
+    I('📒', 'Price book: your material + labor rates', () => priceBookMenu()), I('🏢', 'Business info (proposals & customer links)', () => bizMenu()), I('📄', 'Contract terms: payment schedule + Florida notices', () => contractMenu()), I('🛖', 'Roof: hip / gable, pitch, overhang', () => roofMenu()), I('☀️', 'Display: sunlight mode & text size', () => displayMenu()),
     I('⚙️', 'Default wall height & thickness', () => defaultsMenu()), I('💲', 'Takeoff, prices & options', () => openTakeoff()), I('❓', 'Help & tips', () => help()));
   if (document.body.classList.contains('desk') && !standalone()) list.append(I('⬇️', 'Install as an app on this computer', () => installApp()));
   if (store.p.background) list.prepend(I('🖼️', 'Blueprint settings (scale, opacity, lock)', () => { store.select({ kind: 'background', id: 'bg' }); openSheet('props'); }));
@@ -1408,7 +1423,7 @@ installBtn.addEventListener('click', installApp);
 
 (window as any).__p3d = { catalog: { CATALOG, OPENINGS, MATS, HEADERS, groupOf }, openCatalog, addAllHeaders, setViewSkin, tierChips,
   catCheck: async () => { const m = await import('./thumbs'); const bad: string[] = []; let meshes = 0; for (const k of [...OPENINGS.map(o => o.key), ...CATALOG.map(c => c.key)]) { try { const g = m.modelFor(k); if (!g) { bad.push(k + ':none'); continue; } let n = 0; g.traverse((x: any) => { if (x.isMesh) n++; }); meshes += n; const T = await import('three'); const b = new T.Box3().setFromObject(g); const sz = b.getSize(new T.Vector3()); if (!n || b.isEmpty() || !(sz.x > 0 && sz.y >= 0 && sz.z > 0) || ![sz.x, sz.y, sz.z].every(Number.isFinite)) bad.push(k + ':empty'); } catch (e: any) { bad.push(k + ':' + e.message); } } return { n: OPENINGS.length + CATALOG.length, meshes, bad }; },
-  proposalPdf: async () => { const b = await exportPDF(null, true); const u8 = new Uint8Array(await b.arrayBuffer()); let s = ''; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode(...u8.subarray(i, i + 8192)); return btoa(s); }, contractMenu, sizeDialog, parseSize3, roofMenu,
+  proposalPdf: async () => { const b = await exportPDF(null, true); const u8 = new Uint8Array(await b.arrayBuffer()); let s = ''; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode(...u8.subarray(i, i + 8192)); return btoa(s); }, contractMenu, priceBookMenu, sizeDialog, parseSize3, roofMenu,
   review: () => review, warmOcr, upload: uploadFiles, poolPreset, setbackIssues, store, plan, v3, photo, addRect, setView, takeoff, setbacks, shareUrl, permit: async () => shareOrDownload(await exportPermitPDF(), fileBase() + '-permit.pdf') };
 boot();
 window.addEventListener('beforeunload', () => { if (store.dirty && !store.readOnly) saveNow(); });

@@ -19,7 +19,7 @@ export interface Project {
   walls: Wall[]; openings: Opening[]; rooms: Room[]; objects: Obj[]; measures: Measure[];
   background: Background | null; scan: ScanRef | null; defaults: Defaults; prices: Record<string, number>; markup: number; photos: PhotoDesign[]; created: number; updated: number; version: number;
   lot?: Pt[] | null; geo?: { lat: number; lon: number; address: string; parcel?: string; source?: string } | null;
-  lineCfg?: Record<string, { waste?: number; markup?: number }>; tcfg?: Partial<TakeoffCfg>; options?: ProposalOption[];
+  lineCfg?: Record<string, { waste?: number; markup?: number }>; /** labor $ per unit for this job (overrides the price book) */ labor?: Record<string, number>; tcfg?: Partial<TakeoffCfg>; options?: ProposalOption[];
   setbacks?: { front: number; side: number; rear: number; pool: number } | null; northDeg?: number;
 }
 export interface TakeoffCfg { palletSf: number; baseIn: number; sandIn: number; baseTonsPerYd: number; slabIn: number; mulchIn: number; rockIn: number; soilIn: number; sodWaste: number; paverWaste: number }
