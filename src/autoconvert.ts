@@ -387,6 +387,24 @@ export async function ppTextItems(src: HTMLCanvasElement, items: TItem[], say?: 
   return words;
 }
 
+
+/** Long sloped strokes at roof pitches (3/12 … 8/12, both ways): elevation drawings have many, floor plans almost none. */
+export function slopedLines(D: Uint8Array, W: number, H: number): number {
+  const f = Math.max(1, Math.round(Math.max(W, H) / 1100)); const w = Math.ceil(W / f), h = Math.ceil(H / f); const B = new Uint8Array(w * h);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (D[y * W + x]) B[((y / f) | 0) * w + ((x / f) | 0)] = 1;
+  const minLen = Math.max(30, Math.round(Math.min(w, h) * 0.1)); const runs: { m: number; c: number; x0: number; x1: number }[] = [];
+  for (const m0 of [0.25, 1 / 3, 5 / 12, 0.5, 7 / 12, 2 / 3]) for (const m of [m0, -m0]) {
+    const cMin = m > 0 ? -Math.ceil(m * w) : 0, cMax = m > 0 ? h : h + Math.ceil(-m * w);
+    for (let c = cMin; c < cMax; c++) { let st = -1, gap = 0, last = -1;
+      for (let x = 0; x <= w; x++) { const y = c + Math.round(m * x); const on = x < w && y >= 1 && y < h - 1 && (B[y * w + x] | B[(y - 1) * w + x] | B[(y + 1) * w + x]) === 1;
+        // a sloped stroke, not a filled area: the pixels 3 above and 3 below must be mostly paper
+        const thin = on && y >= 4 && y < h - 4 && !B[(y - 4) * w + x] && !B[(y + 4) * w + x];
+        if (thin) { if (st < 0) st = x; last = x; gap = 0; } else if (st >= 0 && ++gap > 2) { if (last - st >= minLen) runs.push({ m, c, x0: st, x1: last }); st = -1; gap = 0; } } } }
+  runs.sort((a, b) => a.m - b.m || a.c - b.c); let np = 0, nn = 0;
+  for (let i = 0; i < runs.length; i++) { const r = runs[i]; let dup = false; for (let j = i - 1; j >= 0 && runs[j].m === r.m && r.c - runs[j].c <= 4; j--) if (runs[j].x0 < r.x1 && r.x0 < runs[j].x1) { dup = true; break; } if (!dup) { if (r.m > 0) np++; else nn++; } }
+  // roofs slope both ways (gables, hips); a photo of a plan taken at an angle tilts every line the same way
+  return Math.min(np, nn) * 2;
+}
 // ---------------- main ----------------
 export async function analyze(img: CanvasImageSource & { width: number; height: number }, opts: { onProgress?: (s: string) => void; useOcr?: boolean; forceMpp?: number; forceNote?: string; words?: OcrWord[]; pdfWords?: OcrWord[] } = {}): Promise<Detection> {
   const t0 = performance.now(); const say = opts.onProgress || (() => {});
@@ -676,7 +694,8 @@ export async function analyze(img: CanvasImageSource & { width: number; height: 
   // ceiling heights written in the rooms ("10'-0" CLG") → wall height
   let ceiling: number | null = null; { const hs: number[] = []; for (const ws2 of lineMap.values()) { const t = ws2.sort((a, b) => a.x0 - b.x0).map(w => w.text).join(' ').replace(/[°*″”]/g, '"').replace(/[′’~]/g, "'").replace(/(\d)[oO]/g, '$10').replace(/C[Il1]G/gi, 'CLG'); const m = /(\d{1,2}\s*'?\s*-?\s*\d{0,2}\s*"?)\s*(CLG|CEIL)/i.exec(t); const v = m ? parseDim(m[1].replace(/\s/g, '')) ?? parseDim(m[1].replace(/\s/g, '').replace(/^(\d+)-/, "$1'-")) : null; if (v && v > 7 * FT && v < 16 * FT) hs.push(v); }
     if (hs.length >= 2) { const cnt = new Map<number, number>(); hs.forEach(v => cnt.set(Math.round(v / IN), (cnt.get(Math.round(v / IN)) || 0) + 1)); ceiling = [...cnt].sort((a, b) => b[1] - a[1])[0][0] * IN; } }
-  const allTxt = words.map(w => w.text).join(' ').toUpperCase(); const elevations = (allTxt.match(/ELEVATION/g) || []).length;
+  const allTxt = words.map(w => w.text).join(' ').toUpperCase(); const slopes = slopedLines(D, W, H); (globalThis as any).__p3dSlopes = slopes;
+  const elevations = (allTxt.match(/ELEVATION|ELEVAT|LEVATION|\bPITCH\b|TOP OF WALL|FINISH FLOOR/g) || []).length + (slopes >= 8 ? Math.round(slopes / 8) : 0);
   { const m = /TOP\s*OF\s*(WALL|PLATE)[^0-9]{0,24}(\d{1,2}\s*'?\s*-?\s*\d{1,2}\s*"?)/.exec(allTxt); const v = m ? parseDim(m[2].replace(/\s/g, '')) : null; if (v && v > 7 * FT && v < 16 * FT) ceiling = v; }
   const scale = (p: { x: number; y: number }) => ({ x: p.x / k, y: p.y / k });
   const walls = dWalls.map(w => ({ a: scale(w.a), b: scale(w.b), t: w.t / k, ext: w.ext }));
