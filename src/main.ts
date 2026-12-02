@@ -212,7 +212,7 @@ function renderCtx() {
   c.append(h('span', { class: 'cname', onclick: () => openSheet('props') }, name));
   const B = (icon: string, label: string, fn: () => void, cls = '') => c.append(h('button', { class: 'cbtn ' + cls, title: label, 'aria-label': label, onclick: fn }, h('span', {}, icon), h('small', {}, label)));
   B('✏️', 'Edit', () => openSheet('props'));
-  if (s.kind === 'object') { B('⟳', 'Rotate', () => store.mutate(() => { it.rot = (it.rot + Math.PI / 2) % (Math.PI * 2); })); B('⧉', 'Copy', () => duplicate()); B('🎨', 'Color', () => openSheet('props', 'color')); }
+  if (s.kind === 'object') { B('📏', 'Size', () => sizeDialog(it)); B('⟳', 'Rotate', () => store.mutate(() => { it.rot = (it.rot + Math.PI / 2) % (Math.PI * 2); })); B('⧉', 'Copy', () => duplicate()); B('🎨', 'Color', () => openSheet('props', 'color')); }
   if (s.kind === 'room') { B('⧉', 'Copy', () => duplicate()); B('🎨', 'Material', () => openSheet('props', 'mat')); }
   if (s.kind === 'opening') { B('⇋', 'Flip', () => store.mutate(() => { it.flip = !it.flip; })); B('⇆', 'Hinge', () => store.mutate(() => { it.hingeRight = !it.hingeRight; })); }
   if (s.kind === 'wall') { B('🎨', 'Paint', () => openSheet('props', 'color')); B('➗', 'Split', () => splitWall(it)); B('🔗', 'Join', () => { let k = 0; store.mutate(p => { k = mergeCollinearWalls(p); }); store.select(null); toast(k ? `Joined ${k} straight wall piece${k > 1 ? 's' : ''} that met end to end.` : 'Nothing to join — no straight walls meet end to end without a crossing wall.'); }); }
@@ -586,7 +586,8 @@ function catalogBody(cat: string, docked: boolean) {
   };
   search.addEventListener('input', () => { q = search.value.trim(); draw(); });
   draw();
-  return h('div', { class: 'catalog' + (docked ? ' docked' : '') }, search, seg, chips, count, grid);
+  const ask = h('button', { class: 'chip asksize' + (askSize() ? ' on' : ''), title: 'When on, you type the exact width × depth × height each time you add an item', onclick: () => { localStorage.setItem('p3d-asksize', askSize() ? '0' : '1'); ask.classList.toggle('on', askSize()); ask.textContent = (askSize() ? '✓ ' : '') + '📏 Type the size when adding'; } }, (askSize() ? '✓ ' : '') + '📏 Type the size when adding');
+  return h('div', { class: 'catalog' + (docked ? ' docked' : '') }, search, seg, chips, h('div', { class: 'row catrow', style: 'align-items:center;justify-content:space-between' }, count, ask), grid);
 }
 let catDock: HTMLElement | null = null;
 function closeCatDock() { catDock?.remove(); catDock = null; renderDock(); }
@@ -611,7 +612,7 @@ function dropItem(key: string, cx: number, cy: number) {
   if (!p) { const vc = v3.renderer.domElement.getBoundingClientRect(); if (vc.width && cx >= vc.left && cx <= vc.right && cy >= vc.top && cy <= vc.bottom) p = v3.groundAt(cx - vc.left, cy - vc.top); } // 3D: where the cursor ray hits the ground
   if (!p) { pickItem(key, !!op); return; }
   if (op) { plan.openingPreset = key; plan.placeOpening(op.kind, p); }
-  else { const g = IN; autoDeck(plan.placeObject(key, { x: Math.round(p.x / g) * g, y: Math.round(p.y / g) * g })); }
+  else { const g = IN; const o = plan.placeObject(key, { x: Math.round(p.x / g) * g, y: Math.round(p.y / g) * g }); autoDeck(o); afterAdd(o); }
   renderDock();
 }
 function pickItem(key: string, isOpening: boolean) {
@@ -632,7 +633,24 @@ function pickItem(key: string, isOpening: boolean) {
   const myR = it ? rad(it.w, it.d) : 0.3; const busy = (q: Pt) => P.objects.some(o => !o.hidden && Math.hypot(o.x - q.x, o.y - q.y) < rad(o.w, o.d) + myR - 0.02);
   if (busy(p)) { const st = Math.max(FT, myR); let found: Pt | null = null; for (let k = 1; k < 30 && !found; k++) for (const [ax, ay] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]) { const q = { x: p.x + ax * st * k, y: p.y + ay * st * k }; if (!busy(q)) { found = q; break; } } if (found) p = found; }
   const g = 3 * IN; p = { x: Math.round(p.x / g) * g, y: Math.round(p.y / g) * g };
-  autoDeck(plan.placeObject(key, p)); renderDock(); openSheetLite();
+  const o = plan.placeObject(key, p); autoDeck(o); renderDock(); openSheetLite(); afterAdd(o);
+}
+const askSize = () => localStorage.getItem('p3d-asksize') === '1';
+function afterAdd(o: Obj) { if (!o) return; if (askSize()) sizeDialog(o, true); else toast(`${o.name} added · ${fmtLen(o.w, { short: true })} × ${fmtLen(o.d, { short: true })} × ${fmtLen(o.h, { short: true })} — tap 📏 Size to type exact dimensions, or drag the blue handles.`, 4500); }
+/** "3'6\" x 24\" x 36\"" → [w, d, h] in meters (any part may be blank). */
+export function parseSize3(t: string): (number | null)[] { const parts = t.split(/\s*(?:[x×*]|by)\s*/i).map(x => x.trim()); return [0, 1, 2].map(i => parts[i] ? parseLen(parts[i]) : null); }
+/** Type an exact width × depth × height for any placed item. It renders at exactly that size and the takeoff uses it. */
+async function sizeDialog(o: Obj, adding = false) {
+  const F = (v: number) => fmtLen(v, { short: true }); const mk = (v: number, l: string) => { const i = h('input', { class: 'inp big', value: F(v), inputmode: 'text', autocomplete: 'off', 'aria-label': l }) as HTMLInputElement; return i; };
+  const wI = mk(o.w, 'Width'), dI = mk(o.d, 'Depth'), hI = mk(o.h, 'Height'); const all = h('input', { class: 'inp', placeholder: `or type all three: 3'6" x 24" x 36"`, autocomplete: 'off', 'aria-label': 'Width x depth x height' }) as HTMLInputElement;
+  all.oninput = () => { const [a, b, c] = parseSize3(all.value); if (a) wI.value = F(a); if (b) dI.value = F(b); if (c) hI.value = F(c); };
+  const body = h('div', {}, h('div', { class: 'row' }, h('label', { class: 'field' }, h('span', {}, 'Width (side to side)'), wI), h('label', { class: 'field' }, h('span', {}, 'Depth (front to back)'), dI), h('label', { class: 'field' }, h('span', {}, 'Height'), hI)), all,
+    h('p', { class: 'muted' }, 'Feet and inches work any way: 3\'6", 42", 3.5\', 3 6, or 1.07 m. The item is drawn at exactly this size in 2D and 3D, and the takeoff and prices use it.'));
+  const r = await modal(`${adding ? 'Size for ' : 'Exact size — '}${o.name}`, body, [{ label: adding ? 'Keep default' : 'Cancel', value: null }, { label: 'Set size', primary: true, value: 'ok' }], { onOpen: () => setTimeout(() => { wI.focus(); wI.select(); }, 80) });
+  if (r !== 'ok') return; const ex = parseSize3(all.value); const w = ex[0] || parseLen(wI.value), d = ex[1] || parseLen(dI.value), hh = ex[2] || parseLen(hI.value); // exact typed values (the boxes show them rounded)
+  if (!w || !d || !hh || w <= 0 || d <= 0 || hh <= 0) { toast('Could not read one of the sizes — try like 3\'6" or 42"'); return; }
+  const ftn = (v: number) => { const n = v / FT; return Math.abs(n - Math.round(n)) < 0.01 ? String(Math.round(n)) : n.toFixed(1).replace(/\.0$/, ''); };
+  store.mutate(p => { const x = p.objects.find(q => q.id === o.id); if (x) { x.w = w; x.d = d; x.h = hh; if (/\b\d+(\.\d+)?x\d+(\.\d+)?$/.test(x.name)) x.name = x.name.replace(/\b\d+(\.\d+)?x\d+(\.\d+)?$/, `${ftn(Math.min(w, d))}x${ftn(Math.max(w, d))}`); } }); toast(`${o.name}: ${F(w)} × ${F(d)} × ${F(hh)}`);
 }
 /** A pool placed on the lawn gets a 4' paver deck around it (not when it already sits in a patio / deck / outdoor area). */
 function autoDeck(o: Obj) { if (!o || CAT_BY_KEY[o.kind]?.shape !== 'pool') return; const P = store.p;
@@ -1375,7 +1393,7 @@ installBtn.addEventListener('click', installApp);
 
 (window as any).__p3d = { catalog: { CATALOG, OPENINGS, MATS, HEADERS, groupOf }, openCatalog, addAllHeaders, setViewSkin, tierChips,
   catCheck: async () => { const m = await import('./thumbs'); const bad: string[] = []; let meshes = 0; for (const k of [...OPENINGS.map(o => o.key), ...CATALOG.map(c => c.key)]) { try { const g = m.modelFor(k); if (!g) { bad.push(k + ':none'); continue; } let n = 0; g.traverse((x: any) => { if (x.isMesh) n++; }); meshes += n; const T = await import('three'); const b = new T.Box3().setFromObject(g); const sz = b.getSize(new T.Vector3()); if (!n || b.isEmpty() || !(sz.x > 0 && sz.y >= 0 && sz.z > 0) || ![sz.x, sz.y, sz.z].every(Number.isFinite)) bad.push(k + ':empty'); } catch (e: any) { bad.push(k + ':' + e.message); } } return { n: OPENINGS.length + CATALOG.length, meshes, bad }; },
-  proposalPdf: async () => { const b = await exportPDF(null, true); const u8 = new Uint8Array(await b.arrayBuffer()); let s = ''; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode(...u8.subarray(i, i + 8192)); return btoa(s); }, contractMenu,
+  proposalPdf: async () => { const b = await exportPDF(null, true); const u8 = new Uint8Array(await b.arrayBuffer()); let s = ''; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode(...u8.subarray(i, i + 8192)); return btoa(s); }, contractMenu, sizeDialog, parseSize3,
   review: () => review, warmOcr, upload: uploadFiles, poolPreset, setbackIssues, store, plan, v3, photo, addRect, setView, takeoff, setbacks, shareUrl, permit: async () => shareOrDownload(await exportPermitPDF(), fileBase() + '-permit.pdf') };
 boot();
 window.addEventListener('beforeunload', () => { if (store.dirty && !store.readOnly) saveNow(); });

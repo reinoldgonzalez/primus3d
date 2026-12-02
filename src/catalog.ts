@@ -208,7 +208,7 @@ export const MATS: Record<string, Mat[]> = {
 const IND = 'Indoor', OUT = 'Outdoor';
 /** Category → group, in tab order. */
 export const CAT_GROUPS: Record<string, string[]> = {
-  [IND]: ['Doors', 'Windows', 'Headers & beams', 'Cabinets', 'Counters', 'Appliances', 'Bathroom', 'Laundry & utility', 'Stairs & structure', 'Closets & storage', 'Furniture', 'Lighting'],
+  [IND]: ['Doors', 'Windows', 'Headers & beams', 'Cabinets', 'Counters', 'Appliances', 'Bathroom', 'Laundry & utility', 'Stairs & structure', 'Closets & storage', 'Furniture', 'Lighting', 'HVAC & mechanical', 'Electrical & safety', 'Garage'],
   [OUT]: ['Pools & spas', 'Patios & paths', 'Driveways', 'Decks & docks', 'Pergolas & gazebos', 'Screen & lanai', 'Fences & gates', 'Walls & edging', 'Ground cover', 'Palms', 'Trees & shrubs', 'Outdoor lighting', 'Outdoor kitchen & fire', 'Patio furniture', 'Sheds & equipment'],
 };
 export const groupOf = (cat: string) => CAT_GROUPS[OUT].includes(cat) ? OUT : IND;
@@ -431,6 +431,105 @@ X('irrigation', 'Sheds & equipment', 'Well pump / irrigation box', i(24), i(18),
 X('ev', 'Sheds & equipment', 'EV charger', i(12), i(6), i(16), '#e8e8e2', 'appliance', '🔌', { elev: i(42), wallAlign: true });
 X('propane', 'Sheds & equipment', 'Propane tank 120 gal', i(30), i(30), i(60), '#f2f2f0', 'cylinder', '🛢️', { fp: 'circle' });
 // give older items material tiers
+
+// ---------- Dec 1b: everything a normal house has ----------
+// HVAC & mechanical
+X('ahu-closet', 'HVAC & mechanical', 'Air handler 3 ton (closet)', i(22), i(22), i(54), '#e8e8e2', 'appliance', '🌀', { tags: 'hvac ac air conditioning' });
+X('ahu-attic', 'HVAC & mechanical', 'Air handler (attic, horizontal)', i(54), i(22), i(22), '#e8e8e2', 'appliance', '🌀', { ceiling: true, tags: 'hvac ac' });
+X('condenser3', 'HVAC & mechanical', 'AC condenser 3 ton', i(30), i(30), i(34), '#d9d7d0', 'acUnit', '❄️', { tags: 'hvac ac outdoor unit heat pump' });
+X('minisplit-head', 'HVAC & mechanical', 'Mini-split wall head 12k BTU', i(32), i(9), i(12), '#f6f6f3', 'miniSplit', '❄️', { wallAlign: true, elev: i(84), tags: 'ductless hvac ac' });
+X('minisplit-cond', 'HVAC & mechanical', 'Mini-split condenser', i(32), i(12), i(22), '#e9e8e3', 'acUnit', '❄️', { tags: 'ductless hvac outdoor unit' });
+X('supply-reg', 'HVAC & mechanical', 'Supply register 10x6 (ceiling)', i(12), i(8), i(1), '#f3f3f0', 'grille', '🔲', { ceiling: true, tags: 'vent duct air' });
+X('return-grille', 'HVAC & mechanical', 'Return grille 20x20', i(22), i(1), i(22), '#f3f3f0', 'grille', '🔲', { wallAlign: true, elev: i(60), tags: 'vent duct air filter' });
+X('duct-flex', 'HVAC & mechanical', 'Flex duct 8" · 10\' run', f(10), i(8), i(8), '#c9ccd0', 'duct', '〰️', { ceiling: true, tags: 'hvac air' });
+X('duct-trunk', 'HVAC & mechanical', 'Trunk duct 14x8 · 10\' run', f(10), i(14), i(8), '#c9ccd0', 'box', '▭', { ceiling: true, tags: 'hvac air plenum' });
+X('thermostat', 'HVAC & mechanical', 'Thermostat', i(4), i(1), i(4), '#f6f6f3', 'plate', '🌡️', { wallAlign: true, elev: i(52), tags: 'hvac smart' });
+X('dehumid', 'HVAC & mechanical', 'Whole-house dehumidifier', i(24), i(12), i(16), '#e8e8e2', 'appliance', '💧', { tags: 'hvac humidity' });
+X('wh-tank40', 'HVAC & mechanical', 'Water heater 40 gal (tank)', i(20), i(20), i(58), '#f2f2f0', 'cylinder', '🔥', { fp: 'circle', tags: 'plumbing hot water' });
+X('wh-tank80', 'HVAC & mechanical', 'Heat-pump water heater 80 gal', i(26), i(26), i(72), '#f2f2f0', 'cylinder', '🔥', { fp: 'circle', tags: 'plumbing hot water hybrid' });
+X('wh-tankless-wall', 'HVAC & mechanical', 'Tankless water heater (wall)', i(14), i(10), i(28), '#e8e8e2', 'appliance', '🔥', { wallAlign: true, elev: i(48), tags: 'plumbing hot water on demand' });
+X('softener', 'HVAC & mechanical', 'Water softener + brine tank', i(30), i(16), i(48), '#d9d7d0', 'softener', '💧', { tags: 'plumbing water treatment' });
+X('wh-filter', 'HVAC & mechanical', 'Whole-house water filter', i(12), i(8), i(24), '#3a6ea5', 'cylinder', '💧', { wallAlign: true, tags: 'plumbing' });
+X('attic-hatch', 'HVAC & mechanical', 'Attic access hatch 22x30', i(22), i(30), i(1), '#f3f3f0', 'hatch', '⬜', { ceiling: true, tags: 'scuttle' });
+X('attic-stairs', 'HVAC & mechanical', 'Attic pull-down stairs 25x54', i(25), i(54), i(6), '#f3f3f0', 'atticStairs', '🪜', { ceiling: true, tags: 'ladder access' });
+// Electrical & safety
+X('panel-200', 'Electrical & safety', 'Electric panel 200A', i(14), i(4), i(36), '#c9ccd0', 'panelBox', '⚡', { wallAlign: true, elev: i(42), tags: 'breaker box service' });
+X('subpanel', 'Electrical & safety', 'Sub-panel 100A', i(14), i(4), i(24), '#c9ccd0', 'panelBox', '⚡', { wallAlign: true, elev: i(48), tags: 'breaker' });
+X('meter', 'Electrical & safety', 'Meter base / main disconnect', i(12), i(5), i(18), '#b9bcbf', 'panelBox', '⚡', { wallAlign: true, elev: i(54), tags: 'service electric' });
+X('outlet', 'Electrical & safety', 'Outlet (duplex receptacle)', i(3), i(0.5), i(5), '#f6f6f3', 'outlet', '🔌', { wallAlign: true, elev: i(16), tags: 'receptacle plug' });
+X('outlet-gfci', 'Electrical & safety', 'GFCI outlet (kitchen/bath)', i(3), i(0.5), i(5), '#f6f6f3', 'outlet', '🔌', { wallAlign: true, elev: i(42), tags: 'receptacle plug' });
+X('outlet-240', 'Electrical & safety', '240V outlet (dryer/range)', i(5), i(0.5), i(5), '#f6f6f3', 'outlet', '🔌', { wallAlign: true, elev: i(16), tags: 'receptacle plug' });
+X('switch', 'Electrical & safety', 'Light switch', i(3), i(0.5), i(5), '#f6f6f3', 'plate', '💡', { wallAlign: true, elev: i(46), tags: 'toggle dimmer' });
+X('switch3', 'Electrical & safety', '3-way switch (2-gang)', i(5), i(0.5), i(5), '#f6f6f3', 'plate', '💡', { wallAlign: true, elev: i(46), tags: 'toggle dimmer' });
+X('smoke', 'Electrical & safety', 'Smoke detector', i(6), i(6), i(2), '#f6f6f3', 'disc', '🚨', { fp: 'circle', ceiling: true, tags: 'alarm fire' });
+X('co-smoke', 'Electrical & safety', 'Smoke + CO detector', i(6), i(6), i(2), '#f6f6f3', 'disc', '🚨', { fp: 'circle', ceiling: true, tags: 'alarm carbon monoxide' });
+X('doorbell', 'Electrical & safety', 'Video doorbell', i(2), i(1), i(5), '#2d2d2d', 'plate', '🔔', { wallAlign: true, elev: i(48), tags: 'ring camera' });
+X('camera', 'Electrical & safety', 'Security camera', i(4), i(6), i(4), '#f2f2f0', 'appliance', '📹', { wallAlign: true, elev: i(96), tags: 'cctv' });
+X('lowvolt', 'Electrical & safety', 'Low-voltage / network panel', i(14), i(4), i(30), '#e8e8e2', 'panelBox', '📶', { wallAlign: true, elev: i(36), tags: 'wifi structured wiring' });
+X('bath-fan', 'Electrical & safety', 'Bath exhaust fan', i(10), i(10), i(1), '#f3f3f0', 'grille', '🌬️', { ceiling: true, tags: 'vent' });
+X('fan-60', 'Lighting', 'Ceiling fan 60"', i(60), i(60), i(14), '#8a6a4a', 'fan', '🌀', { fp: 'circle', ceiling: true });
+X('fan-44', 'Lighting', 'Ceiling fan 44" w/ light', i(44), i(44), i(12), '#f2f2f0', 'fan', '🌀', { fp: 'circle', ceiling: true });
+X('flush-light', 'Lighting', 'Flush-mount ceiling light', i(14), i(14), i(5), '#f2f2f0', 'flush', '💡', { fp: 'circle', ceiling: true });
+X('vanity-light', 'Lighting', 'Vanity light bar 36"', i(36), i(5), i(8), '#cfd3d6', 'fixtureBar', '💡', { wallAlign: true, elev: i(78) });
+X('track-light', 'Lighting', 'Track light 8\'', f(8), i(3), i(4), '#2d2d2d', 'fixtureBar', '💡', { ceiling: true });
+X('undercab', 'Lighting', 'Under-cabinet LED 36"', i(36), i(2), i(1), '#fafafa', 'box', '💡', { wallAlign: true, elev: i(53) });
+X('garage-led', 'Lighting', 'Garage LED shop light 4\'', f(4), i(6), i(3), '#f2f2f0', 'fixtureBar', '💡', { ceiling: true });
+X('floor-lamp', 'Lighting', 'Floor lamp', i(14), i(14), i(64), '#2d2d2d', 'floorLamp', '🛋️', { fp: 'circle' });
+// Garage
+X('opener', 'Garage', 'Garage door opener (ceiling)', i(20), f(10), i(12), '#e8e8e2', 'opener', '🚗', { ceiling: true, tags: 'liftmaster chamberlain' });
+X('g-workbench8', 'Garage', 'Workbench 8\'', f(8), i(24), i(36), '#a5835b', 'table', '🔨', { wallAlign: true });
+X('g-toolchest', 'Garage', 'Rolling tool chest 41"', i(41), i(24), i(40), '#c0392b', 'toolChest', '🧰', { wallAlign: true });
+X('g-rack', 'Garage', 'Overhead storage rack 4x8', f(8), f(4), i(30), '#5c5f63', 'overheadRack', '📦', { ceiling: true });
+X('g-shelf', 'Garage', 'Metal shelving 48x18', i(48), i(18), i(72), '#9aa0a6', 'shelving', '🗄️', { wallAlign: true });
+X('g-cabinets', 'Garage', 'Garage cabinet wall 10\'', f(10), i(24), i(84), '#9aa0a6', 'tallCab', '🗄️', { wallAlign: true });
+X('g-fridge', 'Garage', 'Garage refrigerator', i(30), i(30), i(66), '#e6e6e2', 'fridge', '🧊');
+X('g-freezer', 'Garage', 'Chest freezer 7 cu ft', i(38), i(22), i(34), '#f2f2f0', 'appliance', '🧊');
+X('g-softener', 'Garage', 'Water softener (garage)', i(30), i(16), i(48), '#d9d7d0', 'softener', '💧', { tags: 'plumbing' });
+X('g-utility', 'Garage', 'Utility / laundry sink', i(24), i(22), i(34), '#f2f2f0', 'sinkCab', '🚰');
+X('g-car2', 'Garage', 'SUV (for scale)', f(16), f(6.5), f(6), '#6d7a86', 'car', '🚙');
+X('g-bikes', 'Garage', 'Bike wall rack (3 bikes)', f(5), i(24), i(48), '#2d2d2d', 'shelving', '🚲', { wallAlign: true });
+// Kitchen / dining / living / bedroom / office / bath extras
+X('k-trash', 'Cabinets', 'Trash pull-out base 18"', i(18), i(24), i(36), '#e8e2d6', 'drawerBase', '🗑️', { wallAlign: true });
+X('k-sinkfarm', 'Cabinets', 'Farmhouse sink base 33"', i(33), i(24), i(36), '#e8e2d6', 'baseCab', '🚰', { wallAlign: true, init: { sink: true } as any });
+X('k-bev', 'Appliances', 'Kitchen hood insert 30"', i(30), i(20), i(10), '#cfd3d6', 'appliance', '🔥', { wallAlign: true, elev: i(66) });
+X('k-disposal', 'Appliances', 'Trash compactor 15"', i(15), i(24), i(34), '#cfd3d6', 'appliance', '🗑️', { wallAlign: true });
+X('d-table8', 'Furniture', 'Dining table 8\' (8 seats)', f(8), i(42), i(30), '#8a6a4a', 'table', '🍽️');
+X('d-buffet', 'Furniture', 'Buffet / sideboard 6\'', f(6), i(18), i(34), '#8a6a4a', 'dresser', '🍽️', { wallAlign: true });
+X('d-china', 'Furniture', 'China cabinet / hutch', i(48), i(18), i(80), '#8a6a4a', 'armoire', '🍽️', { wallAlign: true });
+X('d-barstool', 'Furniture', 'Counter stool', i(17), i(17), i(26), '#5a4a3a', 'stool', '🪑');
+X('l-recliner', 'Furniture', 'Recliner', i(36), i(38), i(40), '#6b5b4b', 'recliner', '🛋️');
+X('l-ottoman', 'Furniture', 'Ottoman', i(30), i(20), i(17), '#6b5b4b', 'box', '🛋️');
+X('l-sidetable', 'Furniture', 'Side / end table', i(22), i(22), i(24), '#8a6a4a', 'table', '🛋️');
+X('l-bookcase', 'Furniture', 'Bookcase 36"', i(36), i(12), i(72), '#8a6a4a', 'shelving', '📚', { wallAlign: true });
+X('l-media', 'Furniture', 'Media console 72"', i(72), i(18), i(24), '#3d3d3d', 'dresser', '📺', { wallAlign: true });
+X('l-tv75', 'Furniture', 'TV 75" (wall-mounted)', i(66), i(3), i(38), '#1d1d1d', 'box', '📺', { wallAlign: true, elev: i(42) });
+X('l-rug810', 'Furniture', 'Area rug 8x10', f(10), f(8), i(0.5), '#b9a58a', 'rug', '🟫');
+X('l-rug57', 'Furniture', 'Area rug 5x7', f(7), f(5), i(0.5), '#9b8a74', 'rug', '🟫');
+X('l-piano', 'Furniture', 'Upright piano', i(58), i(25), i(48), '#1d1d1d', 'piano', '🎹', { wallAlign: true });
+X('b-king-cal', 'Furniture', 'California king bed', i(72), i(84), i(24), '#f4f1ea', 'bed', '🛏️');
+X('b-bunk', 'Furniture', 'Bunk bed (twin)', i(42), i(80), i(64), '#8a6a4a', 'bunk', '🛏️');
+X('b-crib', 'Furniture', 'Crib', i(30), i(54), i(36), '#f2f2f0', 'crib', '🍼');
+X('b-armoire', 'Furniture', 'Armoire / wardrobe', i(40), i(22), i(76), '#8a6a4a', 'armoire', '🚪', { wallAlign: true });
+X('b-chest', 'Furniture', 'Chest of drawers (tall)', i(36), i(18), i(50), '#8a6a4a', 'dresser', '🗄️', { wallAlign: true });
+X('b-bench', 'Furniture', 'Bed bench', i(48), i(16), i(18), '#6b5b4b', 'box', '🛏️');
+X('o-desk-l', 'Furniture', 'L-desk 60x60', i(60), i(60), i(30), '#8a6a4a', 'table', '💻');
+X('o-chair', 'Furniture', 'Office chair', i(26), i(26), i(42), '#2d2d2d', 'officeChair', '🪑');
+X('o-file', 'Furniture', 'File cabinet (2 drawer)', i(15), i(22), i(28), '#9aa0a6', 'dresser', '🗄️');
+X('ba-bidet', 'Bathroom', 'Bidet', i(15), i(22), i(15), '#fafafa', 'toilet', '🚽');
+X('ba-showerhead', 'Bathroom', 'Shower valve + head', i(10), i(10), i(80), '#cfd3d6', 'shower', '🚿', { wallAlign: true });
+X('ba-towel', 'Bathroom', 'Towel bar 24"', i(24), i(3), i(2), '#cfd3d6', 'box', '🧺', { wallAlign: true, elev: i(48) });
+X('ba-paper', 'Bathroom', 'Toilet paper holder', i(7), i(3), i(3), '#cfd3d6', 'box', '🧻', { wallAlign: true, elev: i(26) });
+X('ba-makeup', 'Bathroom', 'Makeup vanity 30" (sit-down)', i(30), i(21), i(30), '#e8e2d6', 'table', '💄', { wallAlign: true });
+X('la-fold', 'Laundry & utility', 'Folding counter 6\' (over W/D)', f(6), i(25), i(1.5), '#d8d4cc', 'box', '🧺', { wallAlign: true, elev: i(38) });
+X('la-cabinets', 'Laundry & utility', 'Laundry upper cabinets 6\'', f(6), i(12), i(30), '#e8e2d6', 'upperRun', '🗄️', { wallAlign: true, elev: i(54) });
+X('la-ironing', 'Laundry & utility', 'Ironing board cabinet (in-wall)', i(16), i(4), i(60), '#e8e2d6', 'tallCab', '🧺', { wallAlign: true, elev: i(12) });
+// outdoors around the house
+X('hose-bib', 'Sheds & equipment', 'Hose bib (spigot)', i(4), i(3), i(4), '#b9bcbf', 'hose', '🚰', { wallAlign: true, elev: i(18) });
+X('irr-controller', 'Sheds & equipment', 'Irrigation controller', i(10), i(4), i(12), '#7a8a6a', 'panelBox', '💦', { wallAlign: true, elev: i(48), tags: 'sprinkler timer' });
+X('rain-barrel', 'Sheds & equipment', 'Rain barrel 55 gal', i(24), i(24), i(36), '#3d5f3d', 'cylinder', '🛢️', { fp: 'circle' });
+X('out-shower', 'Sheds & equipment', 'Outdoor shower', i(36), i(36), i(84), '#cfd3d6', 'shower', '🚿');
+X('hoop', 'Sheds & equipment', 'Basketball hoop', i(48), i(48), i(120), '#2d2d2d', 'hoop', '🏀');
+X('gutter', 'Walls & edging', 'Gutter + downspout 20\'', f(20), i(6), i(6), '#f2f2f0', 'box', '〰️', { elev: f(9), tags: 'seamless aluminum' });
 for (const c of CATALOG) if (!c.mset) {
   if (['baseCab', 'sinkCab', 'upperCab', 'tallCab'].includes(c.shape)) c.mset = 'cabinet'; else if (c.shape === 'island') c.mset = c.cat === 'Cabinets' ? 'cabinetDark' : 'stone';
   else if (['fridge', 'range', 'appliance', 'washer'].includes(c.shape) && /Appliances|Laundry/.test(c.cat)) c.mset = 'appliance'; else if (c.shape === 'vanity') c.mset = 'vanity'; else if (['toilet', 'tub'].includes(c.shape)) c.mset = 'fixture';

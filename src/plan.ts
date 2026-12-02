@@ -135,6 +135,9 @@ export class PlanView {
       if (sel.kind === 'object') { const o = P.objects.find(o => o.id === sel.id); if (o) {
         const rh = this.objRotHandle(o); if (dist(p, rh) < tol * 1.6) return { kind: 'object', id: o.id, pt: { x: -1, y: -1 } };
         const c = objCorners(o)[2]; if (dist(p, c) < tol * 1.6) return { kind: 'object', id: o.id, pt: { x: -2, y: -2 } };
+        const L = (lx: number, ly: number) => ({ x: o.x + lx * Math.cos(o.rot) - ly * Math.sin(o.rot), y: o.y + lx * Math.sin(o.rot) + ly * Math.cos(o.rot) });
+        if (dist(p, L(o.w / 2, 0)) < tol * 1.6) return { kind: 'object', id: o.id, pt: { x: -3, y: -3 } };
+        if (dist(p, L(0, o.d / 2)) < tol * 1.6) return { kind: 'object', id: o.id, pt: { x: -4, y: -4 } };
       } }
       if (sel.kind === 'room') { const r = P.rooms.find(r => r.id === sel.id); if (r) { for (let i = 0; i < r.pts.length; i++) if (dist(p, r.pts[i]) < tol * 1.6) return { kind: 'room', id: r.id, pt: { x: i, y: -9 } };
         for (let i = 0; i < r.pts.length; i++) { const a = r.pts[i], b = r.pts[(i + 1) % r.pts.length]; if (dist(p, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }) < tol * 1.6) return { kind: 'room', id: r.id, pt: { x: i, y: -8 } }; } } }
@@ -240,9 +243,12 @@ export class PlanView {
       case 'object': {
         const o = P.objects.find(o => o.id === d.data.id)!;
         if (d.data.pt?.x === -1) { let a = Math.atan2(p.x - o.x, -(p.y - o.y)); if (this.snap) a = Math.round(a / (Math.PI / 12)) * (Math.PI / 12); o.rot = a; }
-        else if (d.data.pt?.x === -2) { // resize from corner (local)
-          const c = Math.cos(o.rot), sn = Math.sin(o.rot); const lx = (p.x - o.x) * c + (p.y - o.y) * sn, ly = -(p.x - o.x) * sn + (p.y - o.y) * c;
-          const g = this.snap ? IN : 0; let w2 = Math.max(2 * IN, lx * 2), d2 = Math.max(2 * IN, ly * 2); if (g) { w2 = Math.round(w2 / g) * g; d2 = Math.round(d2 / g) * g; } o.w = w2; o.d = d2;
+        else if (d.data.pt?.x === -2 || d.data.pt?.x === -3 || d.data.pt?.x === -4) { // resize: corner = width + depth, side handles = one size; the opposite side stays put
+          const k = d.data.pt.x; if (!d.data.o0) d.data.o0 = { x: o.x, y: o.y, w: o.w, d: o.d }; const o0 = d.data.o0; const c = Math.cos(o.rot), sn = Math.sin(o.rot);
+          const ax = o0.x - (k !== -4 ? o0.w / 2 : 0) * c + (k !== -3 ? o0.d / 2 : 0) * sn, ay = o0.y - (k !== -4 ? o0.w / 2 : 0) * sn - (k !== -3 ? o0.d / 2 : 0) * c; // anchor: the far edge/corner
+          const lx = (p.x - ax) * c + (p.y - ay) * sn, ly = -(p.x - ax) * sn + (p.y - ay) * c;
+          const g = this.snap ? IN : 0; let w2 = k === -4 ? o0.w : Math.max(2 * IN, lx), d2 = k === -3 ? o0.d : Math.max(2 * IN, ly); if (g) { w2 = Math.round(w2 / g) * g; d2 = Math.round(d2 / g) * g; }
+          const cx = (k === -4 ? 0 : w2 / 2), cy = (k === -3 ? 0 : d2 / 2); o.w = w2; o.d = d2; o.x = ax + cx * c - cy * sn; o.y = ay + cx * sn + cy * c;
         } else {
           const g = this.snap ? IN : 0; if (!d.data.o0) d.data.o0 = { x: o.x, y: o.y };
           let nx = d.data.o0.x + p.x - d.start.x, ny = d.data.o0.y + p.y - d.start.y; if (g) { nx = Math.round(nx / g) * g; ny = Math.round(ny / g) * g; } o.x = nx; o.y = ny; if (this.snap) this.snapObject(o);
@@ -589,6 +595,12 @@ export function drawPlan(c: CanvasRenderingContext2D, P0: Project, v: ViewXf, W:
       c.lineWidth = 1.5 * px; c.beginPath(); c.moveTo(ob.x, ob.y); c.lineTo(rh.x, rh.y); c.stroke();
       c.fillStyle = '#fff'; c.beginPath(); c.arc(rh.x, rh.y, 7 * px, 0, 7); c.fill(); c.stroke();
       c.fillStyle = '#1c7ed6'; c.fillRect(cs[2].x - 6 * px, cs[2].y - 6 * px, 12 * px, 12 * px);
+      // side handles: width (right edge) and depth (front edge)
+      const L2 = (lx: number, ly: number) => ({ x: ob.x + lx * Math.cos(ob.rot) - ly * Math.sin(ob.rot), y: ob.y + lx * Math.sin(ob.rot) + ly * Math.cos(ob.rot) });
+      for (const q of [L2(ob.w / 2, 0), L2(0, ob.d / 2)]) { c.fillStyle = '#fff'; c.strokeStyle = '#1c7ed6'; c.lineWidth = 2 * px; c.beginPath(); c.arc(q.x, q.y, 6 * px, 0, 7); c.fill(); c.stroke(); }
+      // live size: W × D × H
+      const lbl = `${fmtLen(ob.w, { short: true })} × ${fmtLen(ob.d, { short: true })} × ${fmtLen(ob.h, { short: true })} h`; const top = L2(0, ob.d / 2 + 24 * px);
+      c.font = `600 ${12 * px}px system-ui, sans-serif`; const tw = c.measureText(lbl).width; c.fillStyle = '#1c7ed6ee'; c.fillRect(top.x - tw / 2 - 5 * px, top.y - 9 * px, tw + 10 * px, 18 * px); c.fillStyle = '#fff'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(lbl, top.x, top.y); c.textAlign = 'left'; c.textBaseline = 'alphabetic';
     }
   }
   // measures
