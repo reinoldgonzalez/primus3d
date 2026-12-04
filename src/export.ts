@@ -51,7 +51,7 @@ export async function exportPDF(underlay: Underlay | null, withBackground: boole
   doc.addPage(); doc.setTextColor(0); doc.setFont('helvetica', 'bold'); doc.setFontSize(16); doc.text('Room & opening schedule', 36, 40);
   doc.setFontSize(10); let y = 70; doc.text('Room', 36, y); doc.text('Area', 220, y); doc.text('Perimeter', 320, y); doc.text('Ceiling', 430, y); doc.text('Floor', 520, y); doc.setFont('helvetica', 'normal');
   let total = 0;
-  for (const r of P.rooms) { y += 16; const A = polyArea(r.pts); total += A; doc.text(r.name, 36, y); doc.text(fmtArea(A), 220, y); doc.text(fmtLen(polyPerimeter(r.pts), { short: true }), 320, y); doc.text(fmtLen(r.ceilingHeight, { short: true }), 430, y); doc.text(r.floor, 520, y); if (y > PH - 60) { doc.addPage(); y = 40; } }
+  const NETX = netOf(P); for (const r of P.rooms) { y += 16; const A = (r.outdoor ? NETX.get(r.id)?.area : undefined) ?? polyArea(r.pts); total += A; doc.text(r.name, 36, y); doc.text(fmtArea(A), 220, y); doc.text(fmtLen(polyPerimeter(r.pts), { short: true }), 320, y); doc.text(fmtLen(r.ceilingHeight, { short: true }), 430, y); doc.text(r.floor, 520, y); if (y > PH - 60) { doc.addPage(); y = 40; } }
   if (P.rooms.length) { y += 18; doc.setFont('helvetica', 'bold'); doc.text(`Total: ${fmtArea(total)}`, 36, y); doc.setFont('helvetica', 'normal'); }
   y += 30; doc.setFont('helvetica', 'bold'); doc.text('Openings', 36, y); doc.setFont('helvetica', 'normal');
   const cnt: Record<string, number> = {};
@@ -94,6 +94,7 @@ export async function shareOrDownload(blob: Blob, name: string) {
 import { setbacks, edgeName, lotArea, setbackIssues } from './site';
 /** jsPDF's built-in fonts only have Latin-1/WinAnsi: swap the symbols the app uses for plain text. */
 const pdfSafe = (t: any): any => Array.isArray(t) ? t.map(pdfSafe) : typeof t !== 'string' ? t : t.replace(/→/g, '->').replace(/✓/g, 'OK').replace(/[⚠️]/g, '!').replace(/×/g, 'x').replace(/[≥]/g, '>=').replace(/[≤]/g, '<=').replace(/[^\x00-\xff–—‘’“”•…]/g, '');
+import { netOf } from './layers';
 import { takeoff, options, optionPrice, money, money2 } from './takeoff';
 import { getBiz } from './share';
 import { addContractPages } from './contract';
@@ -155,7 +156,7 @@ export async function exportPermitPDF() {
     doc.addImage(s.cv.toDataURL('image/jpeg', 0.9), 'JPEG', 25, 20, drawW * 72, drawH * 72); titleBlock(doc, PW, PH, 'POOL PLAN', 'C-2', s.ftPerIn); northArrow(doc, 60, 60, P.northDeg || 0); scaleBar(doc, 40, PH - 40, s.ftPerIn);
     let y = 110; const x = 35; doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.text('POOL DATA', x, y); doc.setFont('helvetica', 'normal'); doc.setFontSize(8);
     for (const o of pool) { y += 12; doc.text(`${o.name}: ${fmtLen(o.w, { short: true })} x ${fmtLen(o.d, { short: true })}${o.kind === 'cage' ? ', ' + fmtLen(o.h, { short: true }) + ' high' : ''}`, x, y); }
-    for (const r of deck) { y += 12; doc.text(`${r.name}: ${fmtArea(polyArea(roomOutline(r)))}`, x, y); }
+    for (const r of deck) { y += 12; doc.text(`${r.name}: ${fmtArea(netOf(P).get(r.id)?.area ?? polyArea(roomOutline(r)))}`, x, y); }
     for (const sb of setbacks(P).filter(s => /Pool|cage|Equipment/.test(s.what))) { y += 12; doc.text(`${sb.what} to ${edgeName(P, sb.edge)} lot line: ${fmtLen(sb.d, { short: true })}`, x, y); }
   }
   // ---- C-3 barrier ----

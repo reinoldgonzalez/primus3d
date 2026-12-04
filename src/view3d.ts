@@ -4,6 +4,8 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
 import { store, visibleProject, Project, Wall, wallLen, wallDir, wallOpenings, FLOORS, dist, projectOnSeg, polyArea, polyCentroid, V3, uid } from './model';
 import { fmtLen, fmtArea } from './units';
+import { netOf, worldRings, localRings, isSurfaceObj } from './layers';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { loadScanObject } from './importers';
 import { CAT_BY_KEY, MATS, syncSizeName } from './catalog';
 import { roomOutline } from './model';
@@ -82,20 +84,25 @@ export class View3D {
     if (this.mode !== 'walk' && !this.lowWalls && P.walls.length >= 3 && (this.presenting ? (P as any).roof?.show !== false : this.showRoof)) {
       if (roof3d) { try { const g = roof3d.buildRoof(P); if (g) this.model.add(g); } catch (e) { console.warn('roof', e); } }
       else if (!roofLoading) { roofLoading = true; import('./roof3d').then(m => { roof3d = m; this.needsBuild = true; }); } }
+    const NET = netOf(P);
     for (const r of P.rooms) {
-      if (r.pts.length < 3) continue; const outl = roomOutline(r); const shape = new THREE.Shape(outl.map(p => new THREE.Vector2(p.x, -p.y)));
-      const g = new THREE.ShapeGeometry(shape); g.rotateX(-Math.PI / 2);
+      if (r.pts.length < 3) continue; const outl = roomOutline(r); const nr = r.outdoor ? NET.get(r.id) : undefined;
+      let g: THREE.BufferGeometry;
+      if (nr?.cut && nr.mp.length) { const parts = worldRings(nr.mp).filter(q => q.outer.length >= 3).map(q => { const sh = new THREE.Shape(q.outer.map(p => new THREE.Vector2(p.x, -p.y))); for (const hl of q.holes) if (hl.length >= 3) sh.holes.push(new THREE.Path(hl.map(p => new THREE.Vector2(p.x, -p.y)))); return new THREE.ShapeGeometry(sh); }); g = (parts.length > 1 ? mergeGeometries(parts) : parts[0]) || new THREE.ShapeGeometry(new THREE.Shape(outl.map(p => new THREE.Vector2(p.x, -p.y)))); }
+      else g = new THREE.ShapeGeometry(new THREE.Shape(outl.map(p => new THREE.Vector2(p.x, -p.y))));
+      g.rotateX(-Math.PI / 2);
       const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: FLOORS[r.floor]?.color || '#ccc', roughness: 0.8, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1 }));
       m.position.y = 0.002; m.userData = { kind: 'room', id: r.id, floor: r.floor }; this.model.add(m);
       if (r.curb) { const pts = outl.map(p => new THREE.Vector3(p.x, 0.06, p.y)); pts.push(pts[0].clone()); const tube = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0), Math.max(16, pts.length * 3), 0.07, 6, false), new THREE.MeshStandardMaterial({ color: '#cfc9bd', roughness: 0.95 })); tube.userData = { kind: 'room', id: r.id }; this.model.add(tube); }
       if (!r.outdoor && r.showCeiling && (this.showCeilings || this.mode === 'walk')) { const c = new THREE.Mesh(g.clone(), new THREE.MeshStandardMaterial({ color: '#fbfaf6', side: THREE.DoubleSide })); c.position.y = r.ceilingHeight; c.userData = { kind: 'room', id: r.id }; this.model.add(c); }
-      if (this.showDims) { const c = polyCentroid(outl); this.model.add(lbl(`${r.name}<br><small>${fmtArea(polyArea(outl))}</small>`, c.x, 0.05, c.y, 'room')); }
+      if (this.showDims) { const c = polyCentroid(outl); this.model.add(lbl(`${r.name}<br><small>${fmtArea(nr ? nr.area : polyArea(outl))}${nr?.cut ? ' net' : ''}</small>`, c.x, 0.05, c.y, 'room')); }
     }
     if (P.objects.length && !catalog3d && !catalogLoading) { catalogLoading = true; import('./catalog3d').then(m => { catalog3d = m; this.needsBuild = true; }); }
     for (const o of P.objects) {
       const it = CAT_BY_KEY[o.kind]; let g: THREE.Object3D;
       if (catalog3d) { const ms = MATS[it?.mset || '']?.[o._mi ?? o.mat ?? 0]; g = catalog3d.buildItem(it?.shape || 'box', o.w, o.d, o.h, o.color, o.finish || it?.finish, { top: ms?.top, water: ms?.water, shape: o.shape ?? it?.init?.shape, spa: o.spa ?? it?.init?.spa, sink: o.sink ?? it?.init?.sink, deck: o.deck }); }
       else g = new THREE.Mesh(new THREE.BoxGeometry(o.w, o.h, o.d), new THREE.MeshStandardMaterial({ color: o.color })), g.position.y = o.h / 2;
+      const nt = NET.get(o.id); if (catalog3d && nt?.cut && nt.cuttable && isSurfaceObj(o)) g = catalog3d.buildCutSlab(localRings(nt.mp, o), o.h, o.color, o.finish || it?.finish);
       let lift = 0; if (it?.shape === 'pool') for (const n of P.objects) { const ni = CAT_BY_KEY[n.kind]; if (n === o || !ni || n.h > 0.35 || !/Patios|Decks|Ground/.test(ni.cat)) continue; const c = Math.cos(n.rot), sn = Math.sin(n.rot); const lx = (o.x - n.x) * c + (o.y - n.y) * sn, ly = -(o.x - n.x) * sn + (o.y - n.y) * c; if (Math.abs(lx) < n.w / 2 && Math.abs(ly) < n.d / 2) lift = Math.max(lift, n.elev + n.h); }
       const holder = new THREE.Group(); holder.add(g); holder.position.set(o.x, o.elev + lift, o.y); holder.rotation.y = -o.rot;
       holder.traverse((m: any) => { if (m.isMesh) m.userData = { kind: 'object', id: o.id }; }); this.model.add(holder);

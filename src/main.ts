@@ -17,6 +17,7 @@ import { shareUrl, decodeProject, getBiz, setBiz, useLinkBiz } from './share';
 import { exportPNG, exportPDF, shareOrDownload, renderPlanCanvas, exportPermitPDF, download } from './export';
 import { exportDXF } from './dxf';
 import { CATALOG, CATEGORIES, OPENINGS, CAT_BY_KEY, PAINTS, FINISHES, MATS, HEADERS, HEADER_BY_KEY, autoHeader, CAT_GROUPS, groupOf, syncSizeName } from './catalog';
+import { netArea, isSurfaceObj, isSurfaceRoom, setLayer, netOf } from './layers';
 import { takeoff, money, money2, cfg, options, optionPrice, priceLists, savePriceList, priceBook, savePriceBook } from './takeoff';
 import { TEMPLATES } from './templates';
 import { $, h, toast, modal, prompt, closeModal, fileBtn, deskWords } from './ui';
@@ -214,12 +215,13 @@ store.on(w => { if (w === 'select' || w === 'change' || w === 'load') { renderCt
 function renderCtx() {
   const c = $('#ctxbar'); c.innerHTML = ''; const s = store.sel; const it = s && findSel(store.p, s);
   if (!s || !it || view === 'photo' || view === 'walk') { c.style.display = 'none'; return; } c.style.display = '';
-  const name = s.kind === 'wall' ? `Wall ${fmtLen(wallLen(it))}` : s.kind === 'room' ? `${it.name} · ${fmtArea(polyArea(roomOutline(it)))}` : s.kind === 'object' ? it.name : s.kind === 'opening' ? (OPENINGS.find(o => o.style === it.style && o.kind === it.kind)?.name.replace(/\s*\d.*$/, '') || it.kind) + ' ' + fmtLen(it.width, { short: true }) : s.kind === 'measure' ? 'Measure ' + fmtLen(Math.hypot(it.b.x - it.a.x, it.b.y - it.a.y, it.b.z - it.a.z)) : s.kind === 'background' ? 'Blueprint' : 'Scan';
+  const name = s.kind === 'wall' ? `Wall ${fmtLen(wallLen(it))}` : s.kind === 'room' ? `${it.name} · ${fmtArea(netArea(store.p, it.id) ?? polyArea(roomOutline(it)))}` : s.kind === 'object' ? it.name : s.kind === 'opening' ? (OPENINGS.find(o => o.style === it.style && o.kind === it.kind)?.name.replace(/\s*\d.*$/, '') || it.kind) + ' ' + fmtLen(it.width, { short: true }) : s.kind === 'measure' ? 'Measure ' + fmtLen(Math.hypot(it.b.x - it.a.x, it.b.y - it.a.y, it.b.z - it.a.z)) : s.kind === 'background' ? 'Blueprint' : 'Scan';
   c.append(h('span', { class: 'cname', onclick: () => openSheet('props') }, name));
   const B = (icon: string, label: string, fn: () => void, cls = '') => c.append(h('button', { class: 'cbtn ' + cls, title: label, 'aria-label': label, onclick: fn }, h('span', {}, icon), h('small', {}, label)));
   B('✏️', 'Edit', () => openSheet('props'));
-  if (s.kind === 'object') { B('📏', 'Size', () => sizeDialog(it)); B('⟳', 'Rotate', () => store.mutate(() => { it.rot = (it.rot + Math.PI / 2) % (Math.PI * 2); })); B('⧉', 'Copy', () => duplicate()); B('🎨', 'Color', () => openSheet('props', 'color')); }
-  if (s.kind === 'room') { B('⧉', 'Copy', () => duplicate()); B('🎨', 'Material', () => openSheet('props', 'mat')); B('🏗️', (it as any).cage ? 'Cage ✓' : 'Cage', () => cageMenu(it.id)); }
+  const layerBtns = () => { B('⬆️', 'To front', () => store.mutate(p => { setLayer(p, it.id, 'front'); })); B('⬇️', 'To back', () => store.mutate(p => { setLayer(p, it.id, 'back'); })); };
+  if (s.kind === 'object') { B('📏', 'Size', () => sizeDialog(it)); B('⟳', 'Rotate', () => store.mutate(() => { it.rot = (it.rot + Math.PI / 2) % (Math.PI * 2); })); B('⧉', 'Copy', () => duplicate()); B('🎨', 'Color', () => openSheet('props', 'color')); if (isSurfaceObj(it)) layerBtns(); }
+  if (s.kind === 'room') { B('⧉', 'Copy', () => duplicate()); B('🎨', 'Material', () => openSheet('props', 'mat')); B('🏗️', (it as any).cage ? 'Cage ✓' : 'Cage', () => cageMenu(it.id)); if (isSurfaceRoom(it)) layerBtns(); }
   if (s.kind === 'opening') { B('⇋', 'Flip', () => store.mutate(() => { it.flip = !it.flip; })); B('⇆', 'Hinge', () => store.mutate(() => { it.hingeRight = !it.hingeRight; })); }
   if (s.kind === 'wall') { B('🎨', 'Paint', () => openSheet('props', 'color')); B('➗', 'Split', () => splitWall(it)); B('🔗', 'Join', () => { let k = 0; store.mutate(p => { k = mergeCollinearWalls(p); }); store.select(null); toast(k ? `Joined ${k} straight wall piece${k > 1 ? 's' : ''} that met end to end.` : 'Nothing to join — no straight walls meet end to end without a crossing wall.'); }); }
   if (s.kind !== 'background' && s.kind !== 'scan') B('🗑️', 'Delete', () => deleteSel(), 'danger');
@@ -247,7 +249,7 @@ function duplicate() {
 function itemName(kind: string, id: string): string {
   const P = store.p; if (kind === 'wall') { const w = P.walls.find(x => x.id === id); return w ? `Wall ${fmtLen(wallLen(w), { short: true })}` : 'Wall'; }
   if (kind === 'opening') { const o = P.openings.find(x => x.id === id); return o ? `${o.kind === 'window' ? 'Window' : o.kind === 'slider' ? 'Slider' : o.kind === 'opening' ? 'Opening' : 'Door'} ${fmtLen(o.width, { short: true })}` : 'Door'; }
-  if (kind === 'room') { const r = P.rooms.find(x => x.id === id); return r ? `${r.name} ${fmtArea(polyArea(r.pts))}` : 'Area'; }
+  if (kind === 'room') { const r = P.rooms.find(x => x.id === id); return r ? `${r.name} ${fmtArea(netArea(P, r.id) ?? polyArea(r.pts))}` : 'Area'; }
   if (kind === 'object') return P.objects.find(x => x.id === id)?.name || 'Item'; if (kind === 'measure') return 'Measurement'; return kind;
 }
 /** Delete exactly one thing (a real delete, not an undo step back). */
@@ -364,7 +366,7 @@ function renderProps() {
     const fsel = h('div', { class: 'mats' }, ...Object.entries(FLOORS).map(([k, f]) => h('button', { class: 'mat' + (r.floor === k ? ' on' : ''), onclick: () => M(() => { r.floor = k; }) }, h('i', { style: `background:${f.color}` }), f.label)));
     sheetShell(r.outdoor ? 'Outdoor area' : 'Room',
       row(txtField('Name', r.name, v => M(() => { r.name = v; })), r.outdoor ? null : lenField('Ceiling height', r.ceilingHeight, v => M(() => { r.ceilingHeight = v; }), 0.5)),
-      h('p', { class: 'muted' }, `Area ${fmtArea(polyArea(ol))} · Perimeter ${fmtLen(polyPerimeter(ol), { short: true })}`),
+      h('p', { class: 'muted' }, `Area ${fmtArea(netArea(store.p, r.id) ?? polyArea(ol))}${netOf(store.p).get(r.id)?.cut ? ' (net — higher layers cut out of ' + fmtArea(polyArea(ol)) + ')' : ''} · Perimeter ${fmtLen(polyPerimeter(ol), { short: true })}`),
       sec('Floor / surface material'), fsel,
       row(toggle('Outdoor', !!r.outdoor, v => M(() => { r.outdoor = v; })), toggle('Curved edges', !!r.smooth, v => M(() => { r.smooth = v; })), toggle('Concrete curbing', !!r.curb, v => M(() => { r.curb = v; })), r.outdoor ? null : toggle('Ceiling', r.showCeiling, v => M(() => { r.showCeiling = v; }))),
       h('p', { class: 'muted' }, 'Drag the white dots to move corners. Drag a small blue dot to add a corner. Curved edges makes smooth beds, paths and pool shapes.'),
@@ -1469,7 +1471,7 @@ async function installApp() { if (!installEvt) { modal('Install Primus 3D', h('d
 installBtn.addEventListener('click', installApp);
 (window as any).__installApp = installApp;
 
-(window as any).__p3d = { catalog: { CATALOG, OPENINGS, MATS, HEADERS, groupOf }, openCatalog, addAllHeaders, setViewSkin, tierChips,
+(window as any).__p3d = { layers: { netOf, setLayer, netArea }, catalog: { CATALOG, OPENINGS, MATS, HEADERS, groupOf }, openCatalog, addAllHeaders, setViewSkin, tierChips,
   catCheck: async () => { const m = await import('./thumbs'); const bad: string[] = []; let meshes = 0; for (const k of [...OPENINGS.map(o => o.key), ...CATALOG.map(c => c.key)]) { try { const g = m.modelFor(k); if (!g) { bad.push(k + ':none'); continue; } let n = 0; g.traverse((x: any) => { if (x.isMesh) n++; }); meshes += n; const T = await import('three'); const b = new T.Box3().setFromObject(g); const sz = b.getSize(new T.Vector3()); if (!n || b.isEmpty() || !(sz.x > 0 && sz.y >= 0 && sz.z > 0) || ![sz.x, sz.y, sz.z].every(Number.isFinite)) bad.push(k + ':empty'); } catch (e: any) { bad.push(k + ':' + e.message); } } return { n: OPENINGS.length + CATALOG.length, meshes, bad }; },
   proposalPdf: async () => { const b = await exportPDF(null, true); const u8 = new Uint8Array(await b.arrayBuffer()); let s = ''; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode(...u8.subarray(i, i + 8192)); return btoa(s); }, contractMenu, priceBookMenu, cageMenu, videoMenu, recordVideo: async (o: any, force?: any) => { const r = await recordVideo(o, force); const u8 = new Uint8Array(await r.blob.arrayBuffer()); let s = ''; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode(...u8.subarray(i, i + 8192)); return { ext: r.ext, how: r.how, size: u8.length, b64: btoa(s) }; }, sizeDialog, parseSize3, roofMenu,
   review: () => review, warmOcr, upload: uploadFiles, poolPreset, setbackIssues, store, plan, v3, photo, addRect, setView, takeoff, setbacks, shareUrl, permit: async () => shareOrDownload(await exportPermitPDF(), fileBase() + '-permit.pdf') };

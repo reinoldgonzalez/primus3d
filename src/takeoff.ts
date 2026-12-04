@@ -4,6 +4,7 @@ import { FT, IN } from './units';
 import { poolOutline, offsetOutline } from './outline';
 import { roofTakeoff } from './roof';
 import { cageTakeoff } from './cage';
+import { netOf } from './layers';
 
 export type Unit = 'sq ft' | 'lf' | 'ea' | 'cu yd' | 'tons' | 'pallets';
 export interface Line { key: string; label: string; qty: number; unit: Unit; price: number; waste: number; markup: number; note: string; total: number; /** material $/unit */ mat: number; /** labor $/unit */ labor: number; matTotal: number; laborTotal: number; /** where the price came from */ from: '' | 'job' | 'book' }
@@ -61,10 +62,10 @@ function liveTakeoff(P: Project) {
   };
   // pool, spa and equipment pad sit IN the deck: the deck is bought for what is left
   const inPoly = (p: { x: number; y: number }, L: { x: number; y: number }[]) => { let c = false; for (let i = 0, j = L.length - 1; i < L.length; j = i++) { const a = L[i], b = L[j]; if ((a.y > p.y) !== (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) c = !c; } return c; };
-  const cutters = P.objects.filter(o => /^(pool|spa|pad$|slab$)/.test(o.kind));
+  const NET = netOf(P); // flat surfaces layered: what a higher item covers is cut out of the lower one
   let wallFoot = 0; for (const w of P.walls) wallFoot += wallLen(w) * w.thickness / SQFT;
   for (const r of P.rooms) {
-    const ol = roomOutline(r); let A = polyArea(ol) / SQFT; if (r.outdoor) for (const o of cutters) if (inPoly(o, ol)) A = Math.max(0, A - (o.w * o.d) / SQFT); const per = polyPerimeter(ol) / FT; const mat = FLOORS[r.floor]?.label || r.floor;
+    const ol = roomOutline(r); let A = polyArea(ol) / SQFT; let per = polyPerimeter(ol) / FT; const nr = r.outdoor ? NET.get(r.id) : undefined; if (nr) { A = nr.area / SQFT; per = nr.perim / FT; } const mat = FLOORS[r.floor]?.label || r.floor;
     if (r.outdoor) { outdoorSf += A; hardscape(r.floor, A, per, `${mat} (outdoor)`); }
     else { floorSf += A; add('floor:' + r.floor, `${mat} flooring`, A, 'sq ft', '', DEFAULT_WASTE[r.floor] || 0); }
     if (r.curb) { curbLf += per; add('curb', 'Concrete curbing', per, 'lf'); }
@@ -77,7 +78,7 @@ function liveTakeoff(P: Project) {
     for (const q of pools) { if (q === o) continue; const lx = (q.x - o.x) * c + (q.y - o.y) * sn, ly = -(q.x - o.x) * sn + (q.y - o.y) * c; if (Math.abs(lx) > o.w / 2 || Math.abs(ly) > o.d / 2) continue; const sh = (q as any).shape ?? CAT_BY_KEY[q.kind]?.init?.shape; const k = CAT_BY_KEY[q.kind]?.fp === 'circle' ? Math.PI / 4 : sh === 'free' ? 0.85 : sh === 'kidney' ? 0.8 : sh === 'L' ? 0.75 : 1; cut += q.w * q.d * k; }
     return cut / SQFT; };
   for (const o of P.objects) {
-    const it = CAT_BY_KEY[o.kind]; const A = Math.max(0, (o.w * o.d) / SQFT - poolCut(o)); const per = 2 * (o.w + o.d) / FT;
+    const it = CAT_BY_KEY[o.kind]; const no = NET.get(o.id); const net = no && no.cuttable; const A = net ? no!.area / SQFT : Math.max(0, (o.w * o.d) / SQFT); const per = net && no!.cut ? no!.perim / FT : 2 * (o.w + o.d) / FT;
     if (o.kind === 'sod') hardscape('grass', A, per, 'Sod');
     else if (o.kind === 'pavers' || o.kind === 'walkway') hardscape('pavers', A, per, 'Pavers');
     else if (o.kind === 'slab' || o.kind === 'driveway' || o.kind === 'pad') hardscape('concrete', A, per, 'Concrete flatwork');

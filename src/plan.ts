@@ -6,6 +6,7 @@ import { fmtLen, fmtArea, getUnits, FT, IN } from './units';
 import { OPENING_BY_KEY, HEADER_BY_KEY, headerLen, syncSizeName } from './catalog';
 import { poolOutline, offsetOutline } from './outline';
 import { roofPlanShape } from './roof';
+import { netOf, Net } from './layers';
 import { cageCfg, cagePosts } from './cage';
 
 export type Tool = 'select' | 'wall' | 'room' | 'door' | 'window' | 'opening' | 'slider' | 'object' | 'measure' | 'calibrate' | 'pan';
@@ -478,11 +479,13 @@ function drawScaleBar(c: CanvasRenderingContext2D, v: ViewXf, w: number, h: numb
 }
 
 let roofLoadingPlan = false;
+const netPath = (c: CanvasRenderingContext2D, n: Net) => { c.beginPath(); for (const poly of n.mp) for (const r of poly) { r.forEach((q, i) => i ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1])); c.closePath(); } };
+const netCenter = (n: Net) => { let best: Net['mp'][0] | null = null, ba = -1; for (const poly of n.mp) { const r = poly[0]; let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (const q of r) { x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); y0 = Math.min(y0, q[1]); y1 = Math.max(y1, q[1]); } const a = (x1 - x0) * (y1 - y0); if (a > ba) { ba = a; best = poly; } } if (!best) return null; const bb = (r: [number, number][]) => { let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (const q of r) { x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); y0 = Math.min(y0, q[1]); y1 = Math.max(y1, q[1]); } return { x0, x1, y0, y1 }; }; const o = bb(best[0]); const c = { x: (o.x0 + o.x1) / 2, y: (o.y0 + o.y1) / 2 }; for (const h of best.slice(1)) { const b = bb(h); if (c.x > b.x0 && c.x < b.x1 && c.y > b.y0 && c.y < b.y1) return { x: c.x, y: (o.y0 + b.y0) / 2 }; } let x = 0, y = 0; for (const q of best[0]) { x += q[0]; y += q[1]; } return { x: x / best[0].length, y: y / best[0].length }; };
 export interface DrawOpts { roof?: boolean; review?: boolean; grid: boolean; dims: boolean; sel: Selection | null; underlay?: Underlay | null; redraw?: () => void; handles?: boolean; print?: boolean; bg?: boolean }
 
 /** Shared plan renderer (screen + export). */
 export function drawPlan(c: CanvasRenderingContext2D, P0: Project, v: ViewXf, W: number, H: number, o: DrawOpts) { labelsReset();
-  const P = visibleProject(P0);
+  const P = visibleProject(P0); const NET = netOf(P);
   const px = 1 / v.scale;
   const toS = (p: Pt) => ({ x: (p.x - v.cx) * v.scale + W / 2, y: (p.y - v.cy) * v.scale + H / 2 });
   c.save(); c.translate(W / 2, H / 2); c.scale(v.scale, v.scale); c.translate(-v.cx, -v.cy);
@@ -511,8 +514,8 @@ export function drawPlan(c: CanvasRenderingContext2D, P0: Project, v: ViewXf, W:
   // rooms
   for (const r of P.rooms) {
     if (r.pts.length < 3) continue; const col = FLOORS[r.floor]?.color || '#ddd';
-    const ol = roomOutline(r); c.beginPath(); ol.forEach((q, i) => i ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y)); c.closePath();
-    c.fillStyle = col + (r.outdoor ? 'aa' : '55'); c.fill();
+    const ol = roomOutline(r); const nr = r.outdoor ? NET.get(r.id) : undefined; if (nr?.cut) netPath(c, nr); else { c.beginPath(); ol.forEach((q, i) => i ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y)); c.closePath(); }
+    c.fillStyle = col + (r.outdoor ? 'aa' : '55'); c.fill(nr?.cut ? 'evenodd' : 'nonzero');
     if (r.outdoor) { c.strokeStyle = '#00000040'; c.lineWidth = 1 * px; c.stroke(); }
     if (r.curb) { c.strokeStyle = '#bdb6a8'; c.lineWidth = Math.max(0.15, 3 * px); c.stroke(); }
     if (o.sel?.kind === 'room' && o.sel.id === r.id) { c.strokeStyle = '#1971c2'; c.lineWidth = 2.5 * px; c.stroke(); if (o.handles) { if (r.smooth) { c.setLineDash([4 * px, 4 * px]); c.lineWidth = 1 * px; c.beginPath(); r.pts.forEach((q, i) => i ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y)); c.closePath(); c.stroke(); c.setLineDash([]); }
@@ -604,11 +607,13 @@ export function drawPlan(c: CanvasRenderingContext2D, P0: Project, v: ViewXf, W:
     const cs = objCorners(ob); c.beginPath(); const fp = OBJECT_PRESETS[ob.kind]?.fp;
     const shp = OBJECT_PRESETS[ob.kind]?.shape; const isPool = shp === 'pool';
     const poly = (pts: Pt[]) => { const cr = Math.cos(ob.rot), sr = Math.sin(ob.rot); c.beginPath(); pts.forEach((q, i) => { const X = ob.x + q.x * cr - q.y * sr, Y = ob.y + q.x * sr + q.y * cr; i ? c.lineTo(X, Y) : c.moveTo(X, Y); }); c.closePath(); };
+    const nt = NET.get(ob.id); const clipped = !!nt?.cut && nt.cuttable; if (clipped) { c.save(); netPath(c, nt!); c.clip('evenodd'); }
     if (isPool) { const ol = poolOutline(ob.shape || OBJECT_PRESETS[ob.kind]?.init?.shape || 'rect', ob.w, ob.d); const dk = (ob as any).deck || 0; if (dk > 0.05) { const cp = offsetOutline(ol, 12 * IN); poly(offsetOutline(cp, dk)); c.fillStyle = '#e9dcc4aa'; c.fill(); c.setLineDash([4 * px, 3 * px]); c.strokeStyle = '#a08a68'; c.lineWidth = 1 * px; c.stroke(); c.setLineDash([]); } poly(offsetOutline(ol, 12 * IN)); c.fillStyle = '#e4dccbcc'; c.fill(); c.strokeStyle = '#8a8070'; c.lineWidth = 1 * px; c.stroke(); poly(ol); }
     else if (fp === 'circle') c.ellipse(ob.x, ob.y, ob.w / 2, ob.d / 2, ob.rot, 0, Math.PI * 2); else cs.forEach((q, i) => i ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y)); c.closePath();
     c.fillStyle = ob.color + 'cc'; c.fill(); const isSel = o.sel?.kind === 'object' && o.sel.id === ob.id; c.strokeStyle = isSel ? '#1c7ed6' : '#555'; c.lineWidth = (isSel ? 2.5 : 1) * px; c.stroke();
     // front marker
     c.beginPath(); c.moveTo(cs[2].x, cs[2].y); c.lineTo(cs[3].x, cs[3].y); c.lineWidth = 3 * px; c.stroke();
+    if (clipped) c.restore();
     if (isSel && o.handles) {
       const off = ob.d / 2 + 18 * px; const rh = { x: ob.x + Math.sin(ob.rot) * off, y: ob.y - Math.cos(ob.rot) * off };
       c.lineWidth = 1.5 * px; c.beginPath(); c.moveTo(ob.x, ob.y); c.lineTo(rh.x, rh.y); c.stroke();
@@ -618,7 +623,7 @@ export function drawPlan(c: CanvasRenderingContext2D, P0: Project, v: ViewXf, W:
       const L2 = (lx: number, ly: number) => ({ x: ob.x + lx * Math.cos(ob.rot) - ly * Math.sin(ob.rot), y: ob.y + lx * Math.sin(ob.rot) + ly * Math.cos(ob.rot) });
       for (const q of [L2(ob.w / 2, 0), L2(0, ob.d / 2)]) { c.fillStyle = '#fff'; c.strokeStyle = '#1c7ed6'; c.lineWidth = 2 * px; c.beginPath(); c.arc(q.x, q.y, 6 * px * big, 0, 7); c.fill(); c.stroke(); }
       // live size: W × D × H
-      const lbl = `${fmtLen(ob.w, { short: true })} × ${fmtLen(ob.d, { short: true })} × ${fmtLen(ob.h, { short: true })} h`; const top = L2(0, ob.d / 2 + 24 * px);
+      const lbl = `${fmtLen(ob.w, { short: true })} × ${fmtLen(ob.d, { short: true })} × ${fmtLen(ob.h, { short: true })} h` + (nt?.cut && nt.cuttable ? ` · ${fmtArea(nt.area)} net` : ''); const top = L2(0, ob.d / 2 + 24 * px);
       c.font = `600 ${12 * px}px system-ui, sans-serif`; const tw = c.measureText(lbl).width; c.fillStyle = '#1c7ed6ee'; c.fillRect(top.x - tw / 2 - 5 * px, top.y - 9 * px, tw + 10 * px, 18 * px); c.fillStyle = '#fff'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(lbl, top.x, top.y); c.textAlign = 'left'; c.textBaseline = 'alphabetic';
     }
   }
@@ -633,8 +638,9 @@ export function drawPlan(c: CanvasRenderingContext2D, P0: Project, v: ViewXf, W:
   for (const r of P.rooms) {
     if (r.pts.length < 3) continue; const ol = roomOutline(r); const ctr = toS(polyCentroid(ol));
     label(c, ctr.x, ctr.y - 8, r.name, '#222', o.print ? 14 : 13, 0, '');
-    label(c, ctr.x, ctr.y + 9, fmtArea(polyArea(ol)), '#555', 11, 0, '');
+    const nr = r.outdoor ? NET.get(r.id) : undefined; label(c, ctr.x, ctr.y + 9, fmtArea(nr ? nr.area : polyArea(ol)) + (nr?.cut ? ' net' : ''), '#555', 11, 0, '');
   }
+  const anyCut = [...NET.values()].some(n => n.cut); if (anyCut) for (const ob of P.objects) { const nt = NET.get(ob.id); if (!nt || nt.area < 1e-3 || Math.min(ob.w, ob.d) * v.scale < 40) continue; const ce = nt.cut ? netCenter(nt) : { x: ob.x, y: ob.y }; if (!ce) continue; const q = toS(ce); label(c, q.x, q.y + 14, fmtArea(nt.area) + (nt.cut ? ' net' : ''), '#222', 11, 0, ''); }
   let gcx = 0, gcy = 0; for (const w of P.walls) { gcx += w.a.x + w.b.x; gcy += w.a.y + w.b.y; } gcx /= (2 * P.walls.length || 1); gcy /= (2 * P.walls.length || 1);
   if (o.dims) for (const w of P.walls) {
     const L = wallLen(w); if (L * v.scale < 45) continue; const d = wallDir(w); const n = { x: -d.y, y: d.x };
@@ -655,7 +661,7 @@ export function drawPlan(c: CanvasRenderingContext2D, P0: Project, v: ViewXf, W:
       const s = toS({ x: m.x + nx * 16 / v.scale, y: m.y + ny * 16 / v.scale }); let ang = Math.atan2(dy, dx); if (ang > Math.PI / 2) ang -= Math.PI; if (ang < -Math.PI / 2) ang += Math.PI;
       label(c, s.x, s.y, fmtLen(L, { short: v.scale < 25 }), r.outdoor ? '#2b8a3e' : '#1864ab', 10, ang, 'rgba(255,255,255,0.6)'); }
   }
-  for (const ob of P.objects) { if (Math.min(ob.w, ob.d) * v.scale < 40) continue; const big = ob.kind === 'cage' || ob.kind === 'pergola'; const off = big ? ob.d / 2 - 0.6 : 0; const s = toS({ x: ob.x + Math.sin(ob.rot) * off, y: ob.y - Math.cos(ob.rot) * off }); label(c, s.x, s.y, ob.name, '#333', 10, 0, big ? 'rgba(255,255,255,0.7)' : ''); }
+  for (const ob of P.objects) { if (Math.min(ob.w, ob.d) * v.scale < 40) continue; const big = ob.kind === 'cage' || ob.kind === 'pergola'; const off = big ? ob.d / 2 - 0.6 : 0; const nt2 = NET.get(ob.id); if (nt2 && nt2.cut && nt2.area < 1e-3) continue; const ce2 = nt2?.cut && nt2.cuttable ? netCenter(nt2) : null; const s = ce2 ? toS(ce2) : toS({ x: ob.x + Math.sin(ob.rot) * off, y: ob.y - Math.cos(ob.rot) * off }); label(c, s.x, s.y, ob.name, '#333', 10, 0, big ? 'rgba(255,255,255,0.7)' : ''); }
   for (const m of P.measures) { const s = toS({ x: (m.a.x + m.b.x) / 2, y: (m.a.z + m.b.z) / 2 }); const L = Math.hypot(m.b.x - m.a.x, m.b.y - m.a.y, m.b.z - m.a.z); label(c, s.x, s.y - 12, fmtLen(L), '#7048e8', 11); }
 }
 

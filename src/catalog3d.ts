@@ -231,3 +231,10 @@ export function buildItem(shape: string, w: number, d: number, h: number, color:
   return g;
 }
 export const SHAPES = [...Object.keys(S), ...Object.keys(S2)];
+
+/** A flat slab whose outline has been cut by a higher layer (rings in the item's local frame; extruded up from 0). */
+export function buildCutSlab(rings: { outer: { x: number; y: number }[]; holes: { x: number; y: number }[][] }[], h: number, color: string, finish = 'satin'): THREE.Group {
+  const F = FINISHES[finish] || FINISHES.satin; const m = mat(color, F.rough, F.metal, F.opacity ?? 1); const g = new THREE.Group();
+  for (const r of rings) if (r.outer.length >= 3) g.add(shapeMesh(r.outer, r.holes.filter(x => x.length >= 3), Math.max(h, 0.004), m, 0));
+  return g;
+}
