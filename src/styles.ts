@@ -21,6 +21,6 @@ export function applyStyle(P: Project, key: string) {
     if (/cab|island|vanity|pantry/.test(sh + ' ' + nm) && !/sink$|range|fridge|oven|dish/.test(o.kind)) o.color = S.cabinet;
     else if (it.cat === 'Furniture' || /sofa|sectional|chair|bed|ottoman|loveseat/.test(nm)) { if (/sofa|sectional|chair|bed|ottoman|loveseat|rug/.test(nm)) o.color = S.textile; else if (/table|desk|dresser|shelf|bookcase|nightstand|tv|console|bench|cabinet/.test(nm)) o.color = S.woodAccent; } }
   if ((P as any).roof) (P as any).roof.color = S.roof;
-  (P as any).style = { key: S.key, mood: S.mood, exposure: S.exposure };
+  (P as any).style = { key: S.key, mood: S.mood, exposure: S.exposure, roof: S.roof };
 }
 export function styleTint(P: Project, floor: string): string | undefined { const k = (P as any).style?.key; return k ? STYLE_BY_KEY[k]?.floorTint[floor] : undefined; }

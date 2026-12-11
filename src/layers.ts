@@ -4,11 +4,11 @@
 import polygonClipping from 'polygon-clipping';
 import { Project, Pt, Obj, Room, roomOutline, objCorners } from './model';
 import { CAT_BY_KEY } from './catalog';
-import { poolOutline } from './outline';
+import { poolOutline, offsetOutline } from './outline';
 
 export type Ring = [number, number][]; export type MP = Ring[][]; // polygon-clipping: [polygon][ring][point]; ring 0 = outer, rest = holes
 export interface Net { id: string; mp: MP; area: number; perim: number; gross: number; cut: boolean; cuttable: boolean }
-interface Surf { id: string; kind: 'room' | 'object'; key: number; poly: Pt[]; cuttable: boolean; bb: [number, number, number, number] }
+interface Surf { id: string; kind: 'room' | 'object'; key: number; poly: Pt[]; cuttable: boolean; bb: [number, number, number, number]; cutOnly?: boolean }
 
 const GROUND_ROOM = new Set(['grass', 'mulch', 'soil', 'rock', 'dirt']);
 export function isPoolObj(o: Obj) { const sh = CAT_BY_KEY[o.kind]?.shape; return sh === 'pool' || sh === 'poolRect' || /^spa/.test(o.kind); }
@@ -18,6 +18,8 @@ export function isSurfaceObj(o: Obj) {
   if (!(o.h < 0.3) || /step|light/i.test(o.kind)) return false;
   return it.shape === 'slab' || (it.cat === 'Decks & docks' && it.shape === 'deck');
 }
+/** Raised decks / docks sit above the ground: they don't get cut themselves, but the lawn under them isn't sold twice. */
+export function isCutterObj(o: Obj) { const it = CAT_BY_KEY[o.kind]; return !!it && !o.hidden && !isSurfaceObj(o) && (it.cat === 'Decks & docks' && /^(deck|deckRail)$/.test(it.shape) || /ribbon|rock-bed/.test(o.kind)); }
 export function isSurfaceRoom(r: Room) { return !!r.outdoor && !r.hidden && r.pts.length >= 3; }
 /** Default stacking: ground cover < hardscape < pool/water; within a rank the newer item is on top (objects above drawn areas). */
 function rank(kind: 'room' | 'object', it: Room | Obj) {
@@ -32,11 +34,13 @@ function objPoly(o: Obj): Pt[] {
 }
 function surfaces(P: Project): Surf[] {
   const out: Surf[] = []; let i = 0;
-  const add = (id: string, kind: 'room' | 'object', it: Room | Obj, poly: Pt[], cuttable: boolean) => {
+  const add = (id: string, kind: 'room' | 'object', it: Room | Obj, poly: Pt[], cuttable: boolean, cutOnly = false) => {
     const L = (it as any).layer; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const q of poly) { x0 = Math.min(x0, q.x); y0 = Math.min(y0, q.y); x1 = Math.max(x1, q.x); y1 = Math.max(y1, q.y); }
-    out.push({ id, kind, key: typeof L === 'number' ? L : rank(kind, it) * 1e6 + (kind === 'object' ? 1e4 : 0) + i, poly, cuttable, bb: [x0, y0, x1, y1] }); i++; };
+    out.push({ id, kind, key: typeof L === 'number' ? L : rank(kind, it) * 1e6 + (kind === 'object' ? 1e4 : 0) + i, poly, cuttable, bb: [x0, y0, x1, y1], cutOnly }); i++; };
   for (const r of P.rooms) if (isSurfaceRoom(r)) add(r.id, 'room', r, roomOutline(r), true);
-  for (const o of P.objects) if (isSurfaceObj(o)) add(o.id, 'object', o, objPoly(o), !isPoolObj(o));
+  for (const o of P.objects) { if (isSurfaceObj(o)) add(o.id, 'object', o, objPoly(o), !isPoolObj(o)); else if (isCutterObj(o)) add(o.id, 'object', o, objPoly(o), false, true);
+    // the auto pool-deck ring (coping + deck around a pool) covers the lawn under it too
+    const q: any = o; if (isPoolObj(o) && !o.hidden && CAT_BY_KEY[o.kind]?.shape === 'pool' && q.deck > 0.05) { try { const it = CAT_BY_KEY[o.kind]; const c = Math.cos(o.rot), sn = Math.sin(o.rot); const ol = offsetOutline(offsetOutline(poolOutline(q.shape || it?.init?.shape || 'rect', o.w, o.d), 0.3048), q.deck).map(p => ({ x: o.x + p.x * c - p.y * sn, y: o.y + p.x * sn + p.y * c })); add(o.id + '#deck', 'object', o, ol, false, true); } catch { /* odd outline */ } } }
   return out;
 }
 const ring = (p: Pt[]): Ring => { const r: Ring = p.map(q => [q.x, q.y]); return r; };
@@ -60,10 +64,10 @@ export function netOf(P: Project): Map<string, Net> {
 }
 export const netArea = (P: Project, id: string) => netOf(P).get(id)?.area;
 /** Stacking order, bottom to top. */
-export function layerOrder(P: Project): { id: string; kind: 'room' | 'object' }[] { return surfaces(P).sort((a, b) => a.key - b.key).map(s => ({ id: s.id, kind: s.kind })); }
+export function layerOrder(P: Project): { id: string; kind: 'room' | 'object' }[] { return surfaces(P).filter(s => !s.cutOnly).sort((a, b) => a.key - b.key).map(s => ({ id: s.id, kind: s.kind })); }
 /** Move a surface to the top / bottom of the stack (call inside store.mutate). */
 export function setLayer(P: Project, id: string, where: 'front' | 'back' | 'up' | 'down') {
-  const S = surfaces(P).sort((a, b) => a.key - b.key); const i = S.findIndex(s => s.id === id); if (i < 0) return; const me = S[i]; const it: any = me.kind === 'room' ? P.rooms.find(r => r.id === id) : P.objects.find(o => o.id === id);
+  const S = surfaces(P).filter(s => !s.cutOnly).sort((a, b) => a.key - b.key); const i = S.findIndex(s => s.id === id); if (i < 0) return; const me = S[i]; const it: any = me.kind === 'room' ? P.rooms.find(r => r.id === id) : P.objects.find(o => o.id === id);
   if (where === 'front') it.layer = S[S.length - 1].key + 1; else if (where === 'back') it.layer = S[0].key - 1;
   else if (where === 'up' && i < S.length - 1) { const a = S[i + 1].key, b = S[i + 2]?.key ?? a + 2; it.layer = (a + b) / 2; }
   else if (where === 'down' && i > 0) { const a = S[i - 1].key, b = S[i - 2]?.key ?? a - 2; it.layer = (a + b) / 2; }

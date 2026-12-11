@@ -46,6 +46,8 @@ function drawTo(key: string): boolean {
   dir.normalize(); const dist = rad / Math.sin((30 / 2) * Math.PI / 180) * 0.92; cam.position.copy(c).addScaledVector(dir, dist); cam.lookAt(c);
   r.setClearColor(0x000000, 0); r.render(sc, cam); sc.remove(m); disposeTree(m); return true;
 }
+/** Big, sharp render for the preview card (2x the card size). */
+export function drawBig(key: string, px = 480): string { const r = renderer(); if (!r) return ''; r.setSize(px, px, false); let u = ''; try { if (drawTo(key)) u = r.domElement.toDataURL('image/png'); } finally { r.setSize(SZ, SZ, false); } return u; }
 /** Kept for tests / old callers: synchronous PNG data URL. */
 export function draw(key: string): string { return drawTo(key) ? renderer()!.domElement.toDataURL('image/png') : ''; }
 const toBlob = (cv: HTMLCanvasElement) => new Promise<Blob | null>(res => cv.toBlob(b => res(b), 'image/webp', 0.86));

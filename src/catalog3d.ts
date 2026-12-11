@@ -2,7 +2,7 @@
 // centered on x/z, from y=0 up to h, front facing +z (plan "front" edge).
 import * as THREE from 'three';
 import { FINISHES } from './catalog';
-import { poolOutline, offsetOutline } from './outline';
+import { poolOutline, offsetOutline, arcLine } from './outline';
 
 type B = (w: number, d: number, h: number, m: THREE.Material, col: string) => THREE.Object3D[];
 const mat = (color: string, rough = 0.7, metal = 0, opacity = 1) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, transparent: opacity < 1, opacity });
@@ -224,6 +224,42 @@ const S2: Record<string, BX> = {
 };
 
 
+
+// ---------- real retaining walls: block courses in running bond, dry-stacked stone, timber sleepers, tiers and curves ----------
+const RBASE = (import.meta as any).env?.BASE_URL || '/'; const rtl = new THREE.TextureLoader(); const rtex = new Map<string, THREE.Texture>();
+const pbrTex = (name: string, kind: 'c' | 'n', rep: number) => { const k = name + kind + rep; let t = rtex.get(k); if (!t) { t = rtl.load(`${RBASE}pbr/${name}_${kind}.jpg`); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rep, rep); if (kind === 'c') t.colorSpace = THREE.SRGBColorSpace; rtex.set(k, t); } return t; };
+const rmats = new Map<string, THREE.MeshStandardMaterial>();
+const rmat = (col: string, tex: '' | 'rock' | 'wood', rough = 0.9) => { const k = col + tex; let m = rmats.get(k); if (!m) { m = new THREE.MeshStandardMaterial({ color: col, roughness: rough, ...(tex ? { map: pbrTex(tex, 'c', tex === 'wood' ? 0.6 : 0.8), normalMap: pbrTex(tex, 'n', tex === 'wood' ? 0.6 : 0.8) } : {}) }); m.userData.keep = true; rmats.set(k, m); } return m; };
+const unitBox = new THREE.BoxGeometry(1, 1, 1); unitBox.translate(0, 0.5, 0); (unitBox as any).userData = { keep: true };
+type Blk = { x: number; y: number; z: number; w: number; h: number; d: number; ry?: number; tint?: number };
+/** Many blocks → one InstancedMesh (one draw call), each with a slight colour variation. */
+function blocks(list: Blk[], m: THREE.Material): THREE.Object3D { const g = new THREE.InstancedMesh(unitBox.clone(), m, Math.max(1, list.length)); const M = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), c = new THREE.Color();
+  list.forEach((b, k) => { e.set(0, b.ry || 0, 0); q.setFromEuler(e); M.compose(new THREE.Vector3(b.x, b.y, b.z), q, new THREE.Vector3(b.w, b.h, b.d)); g.setMatrixAt(k, M); const t = b.tint ?? 1; g.setColorAt(k, c.setRGB(t, t, t)); });
+  g.count = list.length; g.instanceMatrix.needsUpdate = true; if (g.instanceColor) g.instanceColor.needsUpdate = true; g.computeBoundingBox(); g.computeBoundingSphere(); return g; }
+/** Segmental block courses (running bond) along x, front face at z = zf, from y0 to y0 + h, cap on top. */
+function blockWall(w: number, d: number, h: number, col: string, zc = 0, y0 = 0, seed = 1): THREE.Object3D[] {
+  const capH = Math.min(i(3), h * 0.25), body = Math.max(0.05, h - capH); const n = Math.max(1, Math.round(body / i(6))), ch = body / n; const m = Math.max(1, Math.round(w / i(16))), bl = w / m, gap = i(0.35);
+  const L: Blk[] = []; for (let r = 0; r < n; r++) { const off = r % 2 ? bl / 2 : 0; for (let k = -1; k <= m; k++) { let x0 = -w / 2 + k * bl + off, x1 = x0 + bl; x0 = Math.max(x0, -w / 2); x1 = Math.min(x1, w / 2); if (x1 - x0 < i(1)) continue;
+    L.push({ x: (x0 + x1) / 2, y: y0 + r * ch, z: zc + (r === 0 ? 0 : -i(0.25) * r), w: x1 - x0 - gap, h: ch - gap, d, tint: 0.88 + 0.16 * rnd(seed * 97 + r * 31 + k) }); } }
+  const core = bx(w - i(1), body - i(0.5), d * 0.8, rmat('#4a463f', ''), 0, y0, zc - d * 0.08);
+  return [core, blocks(L, rmat(col, '')), bx(w + i(2), capH, d + i(2), rmat(lighten(col, 0.12), ''), 0, y0 + body, zc + i(0.5) - n * i(0.25))]; }
+const lighten = (c: string, k: number) => '#' + new THREE.Color(c).lerp(new THREE.Color('#ffffff'), k).getHexString();
+const RET: Record<string, BX> = {
+  retBlock: (w, d, h, _m, col) => blockWall(w, d, h, col),
+  retTier: (w, d, h, _m, col) => { const t = Math.min(i(12), d * 0.34); return [...blockWall(w, t, h * 0.5, col, d / 2 - t / 2, 0, 3), ...blockWall(w, t, h, col, -d / 2 + t / 2, 0, 7), bx(w - i(2), h * 0.45, d - 2 * t, mat('#5b4433', 1), 0, 0, 0), ...Array.from({ length: Math.max(2, Math.round(w / f(3))) }, (_, k, a = Math.max(2, Math.round(w / f(3)))) => blob(i(7), leafM('#5f8f45'), -w / 2 + w * (k + 0.5) / a, h * 0.5, 0, 1.2, 0.8, 1))]; },
+  retStone: (w, d, h, _m, col) => { const L: Blk[] = []; let y = 0, r = 0; while (y < h - i(1.5) && r < 40) { const ch = Math.min(h - y, i(5) + rnd(r * 7.3) * i(4)); let x = -w / 2; let k = 0; while (x < w / 2 - i(2) && k < 200) { const len = Math.min(w / 2 - x, i(10) + rnd(r * 13 + k * 3.1) * i(14)); const jz = (rnd(r * 5 + k * 11) - 0.5) * i(1.5);
+      L.push({ x: x + len / 2, y, z: jz - r * i(0.4), w: len - i(0.4), h: ch - i(0.4), d: d * (0.85 + 0.15 * rnd(r + k * 17)), ry: (rnd(r * 3 + k) - 0.5) * 0.06, tint: 0.78 + 0.3 * rnd(r * 19 + k * 7) }); x += len; k++; } y += ch; r++; }
+    return [bx(w - i(2), h * 0.95, d * 0.6, rmat('#3f3b35', ''), 0, 0, -d * 0.1), blocks(L, rmat(col, 'rock', 1))]; },
+  retTimber: (w, d, h, _m, col) => { const s = i(5.5), n = Math.max(1, Math.round(h / s)), sh = h / n; const L: Blk[] = []; const seg = f(8);
+    for (let r = 0; r < n; r++) { const off = r % 2 ? seg / 2 : 0; for (let x0 = -w / 2 - off; x0 < w / 2; x0 += seg) { const a = Math.max(x0, -w / 2), b = Math.min(x0 + seg, w / 2); if (b - a < i(2)) continue; L.push({ x: (a + b) / 2, y: r * sh, z: d / 2 - Math.min(d, s) / 2 - r * i(0.3), w: b - a - i(0.25), h: sh - i(0.25), d: Math.min(d, s), tint: 0.85 + 0.2 * rnd(r * 11 + x0) }); } }
+    return [blocks(L, rmat(col, 'wood', 0.85)), ...Array.from({ length: Math.max(2, Math.round(w / f(4)) + 1) }, (_, k, a = Math.max(2, Math.round(w / f(4)) + 1)) => bx(i(4), h + i(2), i(4), mat('#4b3a2a', 0.9), -w / 2 + i(3) + (w - i(6)) * k / (a - 1), 0, d / 2 + i(2)))]; },
+  retCurve: (w, d, h, _m, col) => { const t = Math.min(i(10), d * 0.6); const A = arcLine(w, d, t, 40); const capH = Math.min(i(3), h * 0.25), body = h - capH, n = Math.max(1, Math.round(body / i(6))), ch = body / n; const arcLen = 2 * A.a * A.R; const m = Math.max(2, Math.round(arcLen / i(12)));
+    const L: Blk[] = [], C: Blk[] = []; const at = (u: number) => { const p = -A.a + 2 * A.a * u; return { x: A.cx + A.R * Math.sin(p), z: A.cy - A.R * Math.cos(p), ry: -p }; };
+    for (let r = 0; r <= n; r++) { const cap = r === n; const off = r % 2 ? 0.5 : 0; for (let k = 0; k < m + (off ? 1 : 0); k++) { const u0 = Math.max(0, (k - off) / m), u1 = Math.min(1, (k + 1 - off) / m); if (u1 - u0 < 0.15 / m) continue; const P = at((u0 + u1) / 2); const len = (u1 - u0) * arcLen;
+      (cap ? C : L).push({ x: P.x, y: cap ? body : r * ch, z: P.z, w: len - (cap ? 0 : i(0.35)), h: cap ? capH : ch - i(0.35), d: cap ? t + i(2) : t, ry: P.ry, tint: cap ? 1 : 0.88 + 0.16 * rnd(r * 29 + k) }); } }
+    return [blocks(L, rmat(col, '')), blocks(C, rmat(lighten(col, 0.12), ''))]; },
+};
+Object.assign(S2, RET);
 export function buildItem(shape: string, w: number, d: number, h: number, color: string, finish = 'satin', x: Ex = {}): THREE.Group {
   const F = FINISHES[finish] || FINISHES.satin; const m = mat(color, F.rough, F.metal, F.opacity ?? 1);
   const g = new THREE.Group(); const objs = S2[shape] ? S2[shape](w, d, h, m, color, x) : (S[shape] || S.box)(w, d, h, m, color);

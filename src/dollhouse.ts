@@ -32,7 +32,7 @@ export function sheetCanvas(P: Project, long = 2048) {
 export function buildSheet(P: Project, R: THREE.WebGLRenderer): THREE.Group {
   const S = sheetCanvas(P); const g = new THREE.Group(); g.name = 'blueprintSheet';
   const tex = new THREE.CanvasTexture(S.canvas); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = R.capabilities.getMaxAnisotropy(); tex.generateMipmaps = true; tex.minFilter = THREE.LinearMipmapLinearFilter;
-  const paper = new THREE.Mesh(new THREE.PlaneGeometry(S.w, S.h), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.92 })); paper.rotation.x = -Math.PI / 2; paper.position.set(S.left + S.w / 2, -0.01, S.top + S.h / 2); paper.receiveShadow = true; paper.name = 'sheet'; paper.userData = { contact: true, sheet: true };
+  const paper = new THREE.Mesh(new THREE.PlaneGeometry(S.w, S.h), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false, color: '#f4f2ec' })); paper.rotation.x = -Math.PI / 2; paper.position.set(S.left + S.w / 2, -0.01, S.top + S.h / 2); paper.receiveShadow = true; paper.name = 'sheet'; paper.userData = { contact: true, sheet: true };
   const sc = document.createElement('canvas'); sc.width = sc.height = 64; const x = sc.getContext('2d')!; const gr = x.createRadialGradient(32, 32, 10, 32, 32, 32); gr.addColorStop(0, 'rgba(0,0,0,0.45)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = gr; x.fillRect(0, 0, 64, 64);
   const shadow = new THREE.Mesh(new THREE.PlaneGeometry(S.w * 1.12, S.h * 1.16), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(sc), transparent: true, depthWrite: false })); shadow.rotation.x = -Math.PI / 2; shadow.position.set(S.left + S.w / 2 + 0.25, -0.022, S.top + S.h / 2 + 0.35); shadow.userData = { contact: true };
   const L = Math.max(S.w, S.h) * 2.6; const table = new THREE.Mesh(new THREE.PlaneGeometry(L, L), new THREE.MeshStandardMaterial({ map: wood(), roughness: 0.6, color: '#d9b48c' })); table.rotation.x = -Math.PI / 2; table.position.set(S.left + S.w / 2, -0.03, S.top + S.h / 2); table.receiveShadow = true; table.userData = { contact: true };
@@ -44,13 +44,15 @@ const ease = (t: number) => { t = Math.max(0, Math.min(1, t)); return t * t * (3
 export function revealPose(v: any, t: number) {
   const wt = ease(t / 0.62), ft = ease((t - 0.5) / 0.45);
   v.model.children.forEach((o: any) => { if (o.userData?.wallGroup) { o.scale.y = Math.max(0.001, wt); o.visible = wt > 0.002; } else if (o.userData?.objHolder) { o.scale.y = Math.max(0.001, ft); o.visible = ft > 0.002; } });
-  const { c, s } = frame(v); const top = new THREE.Vector3(c.x + 0.01, c.y + s * 1.25, c.z + 0.01), iso = new THREE.Vector3(c.x + s * 0.62, c.y + s * 0.62, c.z + s * 0.72); const k = ease(t / 0.9);
+  const { c, s: s0 } = frame(v); const s = s0 * fitK(v); const top = new THREE.Vector3(c.x + 0.01, c.y + s * 1.25, c.z + 0.01), iso = new THREE.Vector3(c.x + s * 0.62, c.y + s * 0.62, c.z + s * 0.72); const k = ease(t / 0.9);
   v.camera.position.lerpVectors(top, iso, k); v.controls.target.copy(c); v.camera.lookAt(c);
 }
+/** Narrow (portrait phone) screens see less side to side: back the camera off so the whole house fits. */
+function fitK(v: any) { const cam = v.camera; const vf = THREE.MathUtils.degToRad(cam.fov || 55); const hf = 2 * Math.atan(Math.tan(vf / 2) * (cam.aspect || 1)); return Math.max(1, (0.52 / Math.sin(Math.min(vf, hf) / 2)) / 1.12); }
 function frame(v: any) { const b = new THREE.Box3(); v.model.children.forEach((o: any) => { if (o.userData?.wallGroup || o.userData?.objHolder) b.expandByObject(o); }); if (b.isEmpty()) b.set(new THREE.Vector3(-4, 0, -4), new THREE.Vector3(4, 2.5, 4)); const c = b.getCenter(new THREE.Vector3()); c.y = 0; return { c, s: Math.max(6, b.getSize(new THREE.Vector3()).length()) }; }
 /** Clip: reveal (first 55%) then a slow turntable. */
 export function clipPose(v: any, t: number) {
-  if (t < 0.55) { revealPose(v, t / 0.55); return; } revealPose(v, 1); const { c, s } = frame(v); const a0 = Math.atan2(0.72, 0.62); const a = a0 + (t - 0.55) / 0.45 * Math.PI * 0.6; const r = Math.hypot(0.62, 0.72) * s;
+  if (t < 0.55) { revealPose(v, t / 0.55); return; } revealPose(v, 1); const { c, s: s0 } = frame(v); const s = s0 * fitK(v); const a0 = Math.atan2(0.72, 0.62); const a = a0 + (t - 0.55) / 0.45 * Math.PI * 0.6; const r = Math.hypot(0.62, 0.72) * s;
   v.camera.position.set(c.x + Math.cos(a) * r * 0.86, c.y + s * 0.62, c.z + Math.sin(a) * r * 0.86); v.camera.lookAt(c); v.controls.target.copy(c);
 }
 export function resetReveal(v: any) { v.model.children.forEach((o: any) => { if (o.userData?.wallGroup || o.userData?.objHolder) { o.scale.y = 1; o.visible = true; } }); }

@@ -5,7 +5,7 @@ import { FT } from './units';
 
 export interface RoofCfg { show: boolean; type: 'hip' | 'gable' | 'flat'; pitch: number; overhang: number; color: string }
 export const ROOF_DEFAULT: RoofCfg = { show: true, type: 'hip', pitch: 5, overhang: 1.5 * FT, color: '#7b8691' };
-export function roofCfg(P: Project): RoofCfg { return { ...ROOF_DEFAULT, ...((P as any).roof || {}) }; }
+export function roofCfg(P: Project): RoofCfg { return { ...ROOF_DEFAULT, ...((P as any).style?.roof ? { color: (P as any).style.roof } : {}), ...((P as any).roof || {}) }; }
 
 /** Outer outlines of the walled buildings (meters, plan coords), one per building. */
 export function houseOutlines(P: Project): Pt[][] {

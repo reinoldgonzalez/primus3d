@@ -18,12 +18,17 @@ export function moodChips(ctx: Ctx, cur: Mood, onPick: (m: Mood) => void) {
   draw(cur); return wrap;
 }
 // ---------- dollhouse ----------
-let anim = 0;
+let anim = 0, animRes: (() => void) | null = null;
+/** Stop a running walls-rise reveal and put every wall / item back to full height. */
+export function stopReveal(v: View3D) { cancelAnimationFrame(anim); anim = 0; resetReveal(v); const r = animRes; animRes = null; r?.(); }
 export async function dollhouse(ctx: Ctx, on = true, animate = true) {
-  const pr = await ctx.ensurePresent(); pr.setDollhouse(on); const v = ctx.v3; if (!on) { v.fitView(); return; }
-  v.build(); if (!animate) { revealPose(v, 1); return; }
-  return new Promise<void>(res => { cancelAnimationFrame(anim); let last = performance.now(), el = 0; const step = () => { const now = performance.now(); el += Math.min(now - last, 110); last = now; const t = Math.min(1, el / 2600); /* capped step: slow devices still see the walls rise */ revealPose(v, t); if (t < 1) anim = requestAnimationFrame(step); else { resetReveal(v); res(); } }; anim = requestAnimationFrame(step); });
+  const v = ctx.v3; stopReveal(v);
+  const pr = await ctx.ensurePresent(); pr.setDollhouse(on); if (!on) { v.build(); fitDollhouse(v, false); return; }
+  v.build(); if (!animate) { revealPose(v, 1); fitDollhouse(v, true); return; }
+  revealPose(v, 0); // no 1-frame flash of the finished walls
+  return new Promise<void>(res => { animRes = res; let last = performance.now(), el = 0; const step = () => { if (!v.dollhouse || v.mode === 'walk') { stopReveal(v); return; } const now = performance.now(); el += Math.min(now - last, 110); last = now; const t = Math.min(1, el / 2600); /* capped step: slow devices still see the walls rise */ revealPose(v, t); if (t < 1) anim = requestAnimationFrame(step); else { anim = 0; resetReveal(v); animRes = null; res(); } }; anim = requestAnimationFrame(step); });
 }
+function fitDollhouse(v: View3D, on: boolean) { if (!on) { v.fitView(); return; } revealPose(v, 1); }
 export async function revealClip(ctx: Ctx, seconds = 6) {
   const pr = await ctx.ensurePresent(); if (!ctx.v3.dollhouse) pr.setDollhouse(true); ctx.v3.build(); const V = await import('./video');
   toast('Making the reveal clip… keep this screen open', 60000);
@@ -39,20 +44,36 @@ export async function stylePicker(ctx: Ctx) {
     h('div', { class: 'sw' }, ...S.swatch.map(c => h('i', { style: `background:${c}` }))), h('b', {}, S.name)));
   await modal('🎨 Style', h('div', {}, h('p', { class: 'muted' }, 'One tap restyles walls, floors, cabinets, furniture accents, roof and light. Undo works, and you can still change any single finish after.'), body), [{ label: 'Close', value: null }]);
 }
-export function pickStyle(ctx: Ctx, key: string) { store.mutate(p => applyStyle(p, key)); const pr = ctx.presenter(); const m = (store.p as any).style?.mood; if (pr?.on && m) pr.setMood(m); const S = STYLES.find(s => s.key === key); toast(`${S?.name} style applied · Undo to go back`); }
+export function pickStyle(ctx: Ctx, key: string) { store.mutate(p => applyStyle(p, key)); const pr = ctx.presenter(); const m = (store.p as any).style?.mood; if (pr?.on && m) pr.setMood(m); const S = STYLES.find(s => s.key === key); toast(`${S?.name} style applied · floors & bid updated · Undo to go back`, 3500); }
 // ---------- saved views ----------
-type SavedView = { name: string; p: number[]; t: number[]; dh?: boolean };
+type SavedView = { name: string; p: number[]; t: number[]; dh?: boolean; mood?: Mood; fov?: number; real?: boolean; mode?: 'walk' | 'orbit'; yaw?: number };
+const closeModal = () => (document.querySelector('#modal') as any)?._close?.(null);
+/** Jump to a saved view: Realistic + mood + dollhouse first, then the camera (in Walk the walk camera is set directly so the walk loop doesn't undo it). */
+export async function goView(ctx: Ctx, sv: SavedView) {
+  const v = ctx.v3; if (sv.real && !ctx.presenter()?.on) await ctx.ensurePresent(); const pr = ctx.presenter();
+  if (pr?.on && sv.mood && pr.mood !== sv.mood) { pr.setMood(sv.mood); const m = document.getElementById('moods'); if (m) m.replaceWith(moodChips(ctx, sv.mood, () => {})); }
+  if (v.mode === 'walk') { v.tour = null; v.glide = null; v.walkTarget = null; v.camera.position.set(sv.p[0], v.eyeH, sv.p[2]); v.setYaw(sv.yaw ?? Math.atan2(-(sv.t[0] - sv.p[0]), -(sv.t[2] - sv.p[2]))); v.moveWalk(0, 0); return; }
+  if (!!sv.dh !== v.dollhouse && pr) await dollhouse(ctx, !!sv.dh, false);
+  if (sv.fov) { v.camera.fov = sv.fov; v.camera.updateProjectionMatrix(); } v.camera.position.fromArray(sv.p); v.controls.target.fromArray(sv.t); v.controls.update();
+}
+export function saveView(ctx: Ctx) {
+  const v = ctx.v3; const list: SavedView[] = (store.p as any).views || []; const used = new Set(list.map(x => x.name)); let n = list.reduce((m, x) => Math.max(m, +(/^View (\d+)$/.exec(x.name)?.[1] || 0)), 0) + 1; while (used.has(`View ${n}`)) n++; const name = `View ${n}`;
+  const walk = v.mode === 'walk'; const t = walk ? v.camera.getWorldDirection(new THREE.Vector3()).add(v.camera.position) : v.controls.target; const pr = ctx.presenter();
+  const sv: SavedView = { name, p: v.camera.position.toArray().map(n => +n.toFixed(3)), t: t.toArray().map(n => +n.toFixed(3)), dh: v.dollhouse, fov: +v.camera.fov.toFixed(1), real: !!pr?.on, mood: pr?.on ? pr.mood : undefined, mode: walk ? 'walk' : 'orbit', ...(walk ? { yaw: +v.getYaw().toFixed(4) } : {}) };
+  store.mutate(p => { const q: any = p; q.views = [...(q.views || []), sv].slice(-8); }); toast(`Saved “${name}”`); return name;
+}
 export async function viewsMenu(ctx: Ctx) {
   const v = ctx.v3; const P: any = store.p; const list: SavedView[] = P.views || [];
-  const go = async (sv: SavedView) => { if (!!sv.dh !== v.dollhouse) await dollhouse(ctx, !!sv.dh, false); v.camera.position.fromArray(sv.p); v.controls.target.fromArray(sv.t); v.controls.update(); (document.querySelector('#modal') as any)?._close?.(null); };
   const rooms = P.rooms.filter((r: any) => !r.outdoor && r.pts.length >= 3).sort((a: any, b: any) => polyArea(roomOutline(b)) - polyArea(roomOutline(a)));
-  const quick: [string, () => void][] = [['🏡 Dollhouse', () => { void dollhouse(ctx, true, true); (document.querySelector('#modal') as any)?._close?.(null); }]];
-  for (const want of [/living|family|great/i, /kitchen/i, /master|primary|bed/i]) { const r = rooms.find((r: any) => want.test(r.name)); if (r) quick.push([r.name, () => { const c = polyCentroid(roomOutline(r)); const a = new THREE.Vector3(c.x, 1.1, c.y); v.controls.target.copy(a); v.camera.position.set(c.x + 2.2, 2.6, c.y + 3.2); v.controls.update(); (document.querySelector('#modal') as any)?._close?.(null); }]); }
-  const body = h('div', {}, h('div', { class: 'row wrap' }, ...quick.map(([l, f]) => chip(l, false, f))),
-    list.length ? h('div', { class: 'row wrap', style: 'margin-top:10px' }, ...list.map(sv => chip('🔖 ' + sv.name, false, () => void go(sv)))) : h('p', { class: 'muted' }, 'Save the camera angles you like and jump back to them for snapshots.'));
-  const r = await modal('🔖 Views', body, [{ label: 'Close', value: null }, ...(list.length ? [{ label: 'Clear saved', danger: true, value: 'clr' }] : []), { label: '＋ Save this view', primary: true, value: 'save' }]);
-  if (r === 'clr') store.mutate(p => { (p as any).views = []; });
-  if (r === 'save') { const name = `View ${list.length + 1}`; store.mutate(p => { const q: any = p; q.views = [...(q.views || []), { name, p: v.camera.position.toArray().map(n => +n.toFixed(3)), t: v.controls.target.toArray().map(n => +n.toFixed(3)), dh: v.dollhouse }].slice(-8); }); toast(`Saved “${name}”`); }
+  const quick: [string, () => void][] = [['🏡 Dollhouse', () => { void dollhouse(ctx, true, true); closeModal(); }]];
+  for (const want of [/living|family|great/i, /kitchen/i, /master|primary|bed/i]) { const r = rooms.find((r: any) => want.test(r.name)); if (r) quick.push([r.name, () => { const c = polyCentroid(roomOutline(r)); if (v.mode === 'walk') v.glideTo(c.x, c.y, 0.9); else { const a = new THREE.Vector3(c.x, 1.1, c.y); v.controls.target.copy(a); v.camera.position.set(c.x + 2.2, 2.6, c.y + 3.2); v.controls.update(); } closeModal(); }]); }
+  const saved = h('div', { class: 'col', style: 'margin-top:10px;gap:6px' });
+  const draw = () => { saved.innerHTML = ''; const L: SavedView[] = (store.p as any).views || []; if (!L.length) { saved.append(h('p', { class: 'muted' }, 'Save the camera angles you like and jump back to them for snapshots.')); return; }
+    for (const sv of L) saved.append(h('div', { class: 'row viewrow' }, chip('🔖 ' + sv.name + (sv.mode === 'walk' ? ' · walk' : sv.dh ? ' · dollhouse' : ''), false, () => { closeModal(); void goView(ctx, sv); }), h('button', { class: 'btn small', 'aria-label': 'Delete ' + sv.name, title: 'Delete', onclick: () => { store.mutate(p => { (p as any).views = ((p as any).views || []).filter((x: SavedView) => x.name !== sv.name); }); draw(); } }, '🗑️'))); };
+  draw();
+  const body = h('div', {}, h('div', { class: 'row wrap' }, ...quick.map(([l, f]) => chip(l, false, f))), saved);
+  const r = await modal('🔖 Views', body, [{ label: 'Close', value: null }, { label: '＋ Save this view', primary: true, value: 'save' }]);
+  if (r === 'save') saveView(ctx);
 }
 // ---------- paint roller ----------
 const WALL_SW = ['#fbfaf7', '#f6f2ea', '#ece6dc', '#e3dcd2', '#d9d4c7', '#cfe3dc', '#c9d6e3', '#b9c4b0', '#8a8f94', '#3a3a3c'];
@@ -61,7 +82,7 @@ export function paintBar(ctx: Ctx, kind: string, id: string) {
   const bar = h('div', { id: 'paintbar' }); const close = h('button', { class: 'btn', 'aria-label': 'Close', onclick: () => bar.remove() }, '✕');
   if (kind === 'wall') { let all = false; const sc = h('div', { class: 'pchips' }, chip('This wall', true, () => { all = false; sc.querySelectorAll('.chip').forEach((c, i) => c.classList.toggle('on', i === 0)); }), chip('All walls', false, () => { all = true; sc.querySelectorAll('.chip').forEach((c, i) => c.classList.toggle('on', i === 1)); }));
     const set = (col: string) => store.mutate(p => { for (const w of p.walls) if (all || w.id === id) w.color = col; });
-    const cols = [...WALL_SW, ...(PAINTS || []).slice(0, 0).map((p: any) => p.color)]; const custom = h('input', { type: 'color', 'aria-label': 'Custom color', value: P.walls.find(w => w.id === id)?.color || '#f4f1ea' }) as HTMLInputElement; custom.addEventListener('input', () => set(custom.value));
+    const cols = [...WALL_SW, ...(PAINTS || []).slice(0, 0).map((p: any) => p.color)]; const custom = h('input', { type: 'color', 'aria-label': 'Custom color', value: P.walls.find(w => w.id === id)?.color || '#f4f1ea' }) as HTMLInputElement; custom.addEventListener('change', () => set(custom.value)); // one undo step per pick, not one per drag
     bar.append(h('span', { class: 'pt' }, '🖌️ Wall'), sc, h('div', { class: 'sws' }, ...cols.map(c => h('button', { class: 'swb', style: `background:${c}`, 'aria-label': 'Paint ' + c, onclick: () => set(c) })), custom), close);
   } else { const r = P.rooms.find(q => q.id === id); if (!r) return; const keys = Object.keys(FLOORS).filter(k => r.outdoor ? !['carpet', 'lvp', 'wood', 'darkwood', 'marble', 'graytile'].includes(k) : ['tile', 'wood', 'lvp', 'darkwood', 'marble', 'graytile', 'carpet', 'concrete'].includes(k));
     bar.append(h('span', { class: 'pt' }, '🧱 ' + r.name), h('div', { class: 'sws' }, ...keys.map(k => h('button', { class: 'swb' + (r.floor === k ? ' on' : ''), style: `background:${FLOORS[k].color}`, title: FLOORS[k].label, 'aria-label': FLOORS[k].label, onclick: () => { store.mutate(p => { const x = p.rooms.find(q => q.id === id); if (x) x.floor = k; }); toast(FLOORS[k].label + ' · takeoff updated'); } }))), close); }

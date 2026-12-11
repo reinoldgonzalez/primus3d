@@ -8,7 +8,7 @@ import { netOf, worldRings, localRings, isSurfaceObj } from './layers';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { loadScanObject } from './importers';
 import { CAT_BY_KEY, MATS, syncSizeName } from './catalog';
-import { roomOutline } from './model';
+import { roomOutline, pointInPoly } from './model';
 let catalog3d: typeof import('./catalog3d') | null = null; let catalogLoading = false;
 import { type Underlay, assetImage } from './plan';
 
@@ -210,8 +210,8 @@ export class View3D {
   setMode(m: Mode3D) {
     this.mode = m; this.needsBuild = true; this.syncCursor();
     if (m === 'walk') {
-      this.controls.enabled = false; const t = this.controls.target; const c = this.modelCenter();
-      this.camera.position.set(c.x, this.eyeH, c.z); this.yaw = Math.atan2(-(t.x - this.camera.position.x), -(t.z - this.camera.position.z)) || 0; this.pitch = 0; this.camera.fov = 70;
+      this.controls.enabled = false; const t = this.controls.target; const c0 = this.modelCenter(); const sp = this.inRoom(c0.x, c0.z, true); const c = { x: sp.x, z: sp.y };
+      this.camera.position.set(c.x, this.eyeH, c.z); this.moveWalk(0, 0); this.yaw = Math.atan2(-(t.x - this.camera.position.x), -(t.z - this.camera.position.z)) || 0; this.pitch = 0; this.camera.fov = 70;
     } else { this.controls.enabled = true; this.camera.fov = 55; this.fitView(); }
     this.camera.updateProjectionMatrix();
   }
@@ -339,11 +339,20 @@ export class View3D {
   moveWalk(dx: number, dz: number) {
     const p = this.camera.position; const n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.08));
     for (let k = 0; k < n; k++) { let x = p.x + dx / n, z = p.z + dz / n;
-      for (let it = 0; it < 3; it++) for (const s of this.walkSegs) { const vx = s.bx - s.ax, vy = s.by - s.ay; const L2 = vx * vx + vy * vy || 1e-9; const t = Math.max(0, Math.min(1, ((x - s.ax) * vx + (z - s.ay) * vy) / L2)); const qx = s.ax + vx * t, qy = s.ay + vy * t; const d = Math.hypot(x - qx, z - qy); const min = s.r + 0.25;
+      for (let it = 0; it < 3; it++) for (const s of this.walkSegs) { const vx = s.bx - s.ax, vy = s.by - s.ay; const L2 = vx * vx + vy * vy || 1e-9; const t = Math.max(0, Math.min(1, ((x - s.ax) * vx + (z - s.ay) * vy) / L2)); const qx = s.ax + vx * t, qy = s.ay + vy * t; const d = Math.hypot(x - qx, z - qy); const min = s.r + 0.18;
         if (d < min) { if (d > 1e-6) { x = qx + (x - qx) / d * min; z = qy + (z - qy) / d * min; } else { x = p.x; z = p.z; } } }
       p.x = x; p.z = z; }
   }
-  glideTo(x: number, z: number, dur = 0.9) { this.walkTarget = null; this.tour = null; const p = this.camera.position; this.glide = { fx: p.x, fz: p.z, tx: x, tz: z, t: 0, dur }; }
+  glideTo(x: number, z: number, dur = 0.9) { this.walkTarget = null; this.tour = null; const q = this.inRoom(x, z); const p = this.camera.position; this.glide = { fx: p.x, fz: p.z, tx: q.x, tz: q.y, t: 0, dur }; }
+  /** A standing spot inside a room: the point itself when it is in a room, else the middle of the nearest (or, for spawn, the largest) indoor room; kept 0.3 m off the walls. */
+  inRoom(x: number, z: number, spawn = false): { x: number; y: number } {
+    const P = store.p; const R = P.rooms.filter(r => !r.outdoor && !r.hidden && r.pts.length >= 3).map(r => { const ol = roomOutline(r); let c = polyCentroid(ol); if (!pointInPoly(c, ol)) { for (let i = 0; i < ol.length; i++) { const q = { x: (ol[i].x + ol[(i + 2) % ol.length].x) / 2, y: (ol[i].y + ol[(i + 2) % ol.length].y) / 2 }; if (pointInPoly(q, ol)) { c = q; break; } } } return { ol, c, a: polyArea(ol) }; });
+    if (!R.length) return { x, y: z }; const here = { x, y: z }; let pick = spawn ? null : R.find(r => pointInPoly(here, r.ol));
+    if (pick) { // nudge off walls
+      const seg = this.walkSegs || []; let px = x, pz = z; for (let it = 0; it < 3; it++) for (const s of seg) { const vx = s.bx - s.ax, vy = s.by - s.ay, L2 = vx * vx + vy * vy || 1e-9; const t = Math.max(0, Math.min(1, ((px - s.ax) * vx + (pz - s.ay) * vy) / L2)); const qx = s.ax + vx * t, qy = s.ay + vy * t, d = Math.hypot(px - qx, pz - qy), m = s.r + 0.3; if (d < m && d > 1e-6) { px = qx + (px - qx) / d * m; pz = qy + (pz - qy) / d * m; } }
+      return pointInPoly({ x: px, y: pz }, pick.ol) ? { x: px, y: pz } : pick.c; }
+    pick = spawn ? R.reduce((a, b) => (b.a > a.a ? b : a)) : R.reduce((a, b) => (Math.hypot(b.c.x - x, b.c.y - z) < Math.hypot(a.c.x - x, a.c.y - z) ? b : a)); return pick.c;
+  }
   setYaw(y: number) { this.yaw = y; this.pitch = 0; }
   tourPose(t: number) { const T = this.tour; if (!T) return; const c = T.curve; const L = c.getLength() || 1; const p = c.getPointAt(Math.min(1, t)); const q = c.getPointAt(Math.min(1, t + 1.2 / L)); this.camera.position.set(p.x, this.eyeH, p.z); if (q.distanceTo(p) > 0.05) { const want = Math.atan2(-(q.x - p.x), -(q.z - p.z)); let d = want - this.yaw; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; this.yaw += d * 0.12; } this.pitch = -0.04; this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ'); }
   startTour(pts: { x: number; y: number }[], speed = 1.0) { if (pts.length < 2) return 0; const curve = new THREE.CatmullRomCurve3(pts.map(q => new THREE.Vector3(q.x, this.eyeH, q.y)), false, 'centripetal'); const dur = Math.max(8, Math.min(60, curve.getLength() / speed)); this.glide = null; this.walkTarget = null; this.tour = { curve, t: 0, dur }; this.camera.position.set(pts[0].x, this.eyeH, pts[0].y); this.yaw = Math.atan2(-(pts[1].x - pts[0].x), -(pts[1].y - pts[0].y)); return dur; }
@@ -351,12 +360,14 @@ export class View3D {
   async snapshot(scale = 1.5): Promise<Blob> {
     if (this.needsBuild) this.build(); const R = this.renderer; const size = R.getSize(new THREE.Vector2()); const pr = R.getPixelRatio();
     const maxT = Math.min(4096, (R.capabilities as any).maxTextureSize || 4096); let ow = Math.round(size.x * scale), oh = Math.round(size.y * scale); const k0 = Math.min(1, 2560 / Math.max(ow, oh)); ow = Math.round(ow * k0); oh = Math.round(oh * k0);
-    const ss = Math.min(2, maxT / Math.max(ow, oh)); const W = Math.round(ow * ss), H = Math.round(oh * ss);
-    const hv = this.handles.visible, gv = this.grid.visible; this.handles.visible = false; if (!this.presenting) this.grid.visible = false; const em: [any, number][] = []; this.model.traverse((m: any) => { const mt = m.material; if (mt?.emissiveIntensity) { em.push([mt, mt.emissiveIntensity]); mt.emissiveIntensity = 0; } });
+    let ss = Math.min(2, maxT / Math.max(ow, oh)); ss = Math.min(ss, Math.sqrt(6e6 / (ow * oh))); ss = Math.max(1, ss); const W = Math.round(ow * ss), H = Math.round(oh * ss); // ≤ ~6 MP render: safe on iPhone
+    const hv = this.handles.visible, gv = this.grid.visible, mv = this.marks.visible; this.handles.visible = false; this.marks.visible = false; if (!this.presenting) this.grid.visible = false; const em: [any, number][] = []; this.model.traverse((m: any) => { const mt = m.material; if (mt?.emissiveIntensity) { em.push([mt, mt.emissiveIntensity]); mt.emissiveIntensity = 0; } });
+    const out = document.createElement('canvas'); out.width = ow; out.height = oh;
     try { R.setPixelRatio(1); R.setSize(W, H, false); this.camera.aspect = W / H; this.camera.updateProjectionMatrix(); this.sizeHook?.(W, H); this.renderFrame();
-      const out = document.createElement('canvas'); out.width = ow; out.height = oh; const c = out.getContext('2d')!; c.imageSmoothingEnabled = true; (c as any).imageSmoothingQuality = 'high'; c.drawImage(R.domElement, 0, 0, ow, oh);
-      return await new Promise<Blob>((res, rej) => out.toBlob(b => b ? res(b) : rej(new Error('snapshot failed')), 'image/png'));
-    } finally { R.setPixelRatio(pr); R.setSize(size.x, size.y, false); this.camera.aspect = size.x / size.y; this.camera.updateProjectionMatrix(); this.sizeHook?.(size.x * pr, size.y * pr); this.handles.visible = hv; this.grid.visible = gv; for (const [m, v] of em) m.emissiveIntensity = v; this.resize(); }
+      const c = out.getContext('2d')!; c.imageSmoothingEnabled = true; (c as any).imageSmoothingQuality = 'high'; c.drawImage(R.domElement, 0, 0, ow, oh);
+    } finally { R.setPixelRatio(pr); R.setSize(size.x, size.y, false); this.camera.aspect = size.x / size.y; this.camera.updateProjectionMatrix(); this.sizeHook?.(size.x * pr, size.y * pr); this.handles.visible = hv; this.marks.visible = mv; this.grid.visible = gv; for (const [m, v] of em) m.emissiveIntensity = v; this.resize(); }
+    // the screen is back to normal before the (slow) PNG encode
+    return await new Promise<Blob>((res, rej) => out.toBlob(b => b ? res(b) : rej(new Error('snapshot failed')), 'image/png'));
   }
   screenshot(): string { this.renderer.render(this.scene, this.camera); return this.renderer.domElement.toDataURL('image/png'); }
 }

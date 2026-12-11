@@ -17,7 +17,7 @@ import { shareUrl, decodeProject, getBiz, setBiz, useLinkBiz } from './share';
 import { exportPNG, exportPDF, shareOrDownload, renderPlanCanvas, exportPermitPDF, download } from './export';
 import { exportDXF } from './dxf';
 import { CATALOG, CATEGORIES, OPENINGS, CAT_BY_KEY, PAINTS, FINISHES, MATS, HEADERS, HEADER_BY_KEY, autoHeader, CAT_GROUPS, groupOf, syncSizeName } from './catalog';
-import { netArea, isSurfaceObj, isSurfaceRoom, setLayer, netOf } from './layers';
+import { netArea, isSurfaceObj, isSurfaceRoom, setLayer, netOf, layerOrder } from './layers';
 import { takeoff, money, money2, cfg, options, optionPrice, priceLists, savePriceList, priceBook, savePriceBook } from './takeoff';
 import { TEMPLATES } from './templates';
 import * as SC from './showcase';
@@ -41,19 +41,19 @@ const v3 = new View3D($('#v3d'), {
   askDistance: async (m) => { const s = await prompt('Real distance', `Those two points are ${fmtLen(m)} apart in the scan. Real distance?`, ''); if (s == null) return null; return parseLen(s); },
   toast, onScanUnderlay: (u) => { underlay = u; plan.scanUnderlay = u; plan.redraw(); },
 });
-scx.v3 = v3; v3.onWallTap = (kind, id) => { if (view === '3d' && !store.readOnly) SC.paintBar(scx, kind, id); };
+scx.v3 = v3; let paintMode = false; v3.onWallTap = (kind, id) => { if (paintMode && view === '3d' && !store.readOnly) SC.paintBar(scx, kind, id); };
 store.on(w => { if (w === 'select' && !store.sel) document.getElementById('paintbar')?.remove(); });
 const photo = new PhotoView($('#photo') as HTMLCanvasElement);
 photo.onChange = () => renderDock();
 
 // ---------- views ----------
 function setView(v: View) {
-  if ((v === 'plan' || v === 'photo') && presenter?.on && !split) { presenter.disable(); document.getElementById('presbar')?.remove(); }
+  if ((v === 'plan' || v === 'photo') && presenter?.on && !split) void togglePresent(false);
   view = v; app.dataset.view = v; app.classList.toggle('split', split && (v === 'plan' || v === '3d'));
   document.querySelectorAll('#views button[data-v]').forEach(b => b.classList.toggle('on', (b as HTMLElement).dataset.v === v));
   const show3d = v === '3d' || v === 'walk' || (split && v === 'plan');
   plan.setVisible(v === 'plan' || (split && v === '3d')); v3.setActive(show3d);
-  if (v === 'walk') v3.setMode('walk'); else if (v3.mode === 'walk') v3.setMode('orbit');
+  if (v === 'walk') { SC.stopReveal(v3); v3.setMode('walk'); } else if (v3.mode === 'walk') v3.setMode('orbit');
   scx.v3 = v3; document.getElementById('paintbar')?.remove(); if (v === 'walk') { if (v3.needsBuild) v3.build(); SC.walkUI(scx, true); } else SC.walkUI(scx, false);
   if (show3d) requestAnimationFrame(() => { v3.resize(); if (fitDirty) { v3.fitView(); fitDirty = false; } });
   if (v === 'photo') { photo.resize(); if (store.p.photos.length && !photo.design) photo.open(store.p.photos[store.p.photos.length - 1]); }
@@ -96,7 +96,8 @@ function renderDock() {
     { id: 'dollhouse', icon: '🏡', label: 'Dollhouse', on: v3.dollhouse, act: async () => { scx.v3 = v3; await SC.dollhouse(scx, !v3.dollhouse); renderDock(); } },
     { id: 'ceil', icon: '🏠', label: 'Ceilings', on: v3.showCeilings, act: () => { v3.showCeilings = !v3.showCeilings; store.emit('change'); renderDock(); } },
     { id: 'video', icon: '🎬', label: 'Video', on: false, act: () => void videoMenu() },
-    { id: 'roof', icon: '🛖', label: 'Roof', on: v3.showRoof, act: () => { v3.showRoof = !v3.showRoof; store.emit('change'); renderDock(); if (v3.showRoof && !(store.p as any).roof) toast('Automatic roof from the walls. Menu → Roof to pick hip/gable and pitch.', 4000); } },
+    { id: 'paint', icon: '🖌️', label: 'Paint', on: paintMode, act: () => { paintMode = !paintMode; if (!paintMode) document.getElementById('paintbar')?.remove(); renderDock(); toast(paintMode ? 'Paint: tap a wall or floor in 3D' : 'Paint off', 2200); } },
+    { id: 'roof', icon: '🛖', label: 'Roof', on: presenter?.on ? (store.p as any).roof?.show !== false : v3.showRoof, act: () => { if (presenter?.on) { const on = (store.p as any).roof?.show !== false; store.mutate(p => { (p as any).roof = { ...((p as any).roof || {}), show: !on }; }); renderDock(); return; } v3.showRoof = !v3.showRoof; store.emit('change'); renderDock(); if (v3.showRoof && !(store.p as any).roof) toast('Automatic roof from the walls. Menu → Roof to pick hip/gable and pitch.', 4000); } },
   ];
   else if (view === 'walk') btns = [
     { id: 'eye', icon: '🚶', label: 'Start in a room', act: () => { const r = store.p.rooms.find(r => !r.outdoor) || store.p.rooms[0]; if (r) { const c = centroid(roomOutline(r)); v3.glideTo(c.x, c.y); } } },
@@ -137,6 +138,7 @@ function aerialPanel() {
     h('small', { class: 'muted' }, (bg.name || '') + yr + ' · your traced lines always stay'));
   $('#stage').append(el); renderDock();
 }
+let fitPb: () => void = () => {};
 /** Customer view: real sky, shadows, textures, pool water, day → night. */
 async function togglePresent(force?: boolean) {
   const want = force ?? !presenter?.on; document.getElementById('presbar')?.remove();
@@ -144,11 +146,11 @@ async function togglePresent(force?: boolean) {
   if (!presenter) { const { Presenter } = await import('./present'); presenter = new Presenter(v3); }
   v3.presenting = true; v3.needsBuild = true; await presenter.enable(); renderDock();
   const sl = h('input', { type: 'range', min: '0', max: '100', value: String(Math.round(presenter.time * 100)), 'aria-label': 'Time of day' }) as HTMLInputElement;
-  sl.addEventListener('input', () => presenter!.setTime(+sl.value / 100));
+  sl.addEventListener('input', () => { const t = +sl.value / 100; presenter!.setTime(t); const m = t < 0.31 ? 'day' : t < 0.68 ? 'golden' : 'evening'; if (m !== presenter!.mood) { presenter!.mood = m; document.getElementById('moods')?.replaceWith(SC.moodChips(scx, m, x => { sl.value = String(Math.round(({ day: 0.12, golden: 0.5, evening: 0.86 } as any)[x] * 100)); })); } });
   scx.v3 = v3; const st: any = (store.p as any).style; if (st?.mood) presenter.setMood(st.mood);
   const acts = h('div', { class: 'pchips pacts' }, ...([['🎨', 'Style', () => SC.stylePicker(scx)], ['🏡', 'Dollhouse', async () => { await SC.dollhouse(scx, !v3.dollhouse); renderDock(); }], ['🎬', 'Reveal clip', () => SC.revealClip(scx)], ['📸', 'Snapshot', () => SC.snapshot(scx)], ['🔖', 'Views', () => SC.viewsMenu(scx)]] as [string, string, () => any][]).map(([i, l, f]) => h('button', { class: 'chip', 'aria-label': l, title: l, onclick: f }, i + ' ' + l)));
-  $('#stage').append(h('div', { id: 'presbar' }, h('div', { class: 'prow' }, SC.moodChips(scx, presenter.mood, m => { sl.value = String(Math.round(({ day: 0.12, golden: 0.5, evening: 0.86 } as any)[m] * 100)); }), h('span', {}, '☀️'), sl, h('span', {}, '🌙'), h('button', { class: 'btn', 'aria-label': 'Close presentation', onclick: () => togglePresent(false) }, '✕')), h('div', { class: 'prow' }, acts, tierChips(store.p))));
-  const pb = $('#presbar'); const fit = () => document.documentElement.style.setProperty('--presh', (pb.offsetHeight + 24) + 'px'); fit(); setTimeout(fit, 300); // keep the selection bar above the slider panel
+  $('#stage').append(h('div', { id: 'presbar' }, h('div', { class: 'prow' }, SC.moodChips(scx, presenter.mood, m => { sl.value = String(Math.round(({ day: 0.12, golden: 0.5, evening: 0.86 } as any)[m] * 100)); }), h('span', {}, '☀️'), sl, h('span', {}, '🌙'), h('button', { class: 'btn pmore', 'aria-label': 'More options', title: 'More options', onclick: () => { $('#presbar').classList.toggle('open'); fitPb(); } }, '⋯'), h('button', { class: 'btn', 'aria-label': 'Close presentation', onclick: () => togglePresent(false) }, '✕')), h('div', { class: 'prow prow2' }, acts, tierChips(store.p))));
+  const pb = $('#presbar'); fitPb = () => setTimeout(fit, 0); const fit = () => document.documentElement.style.setProperty('--presh', (pb.offsetHeight + 24) + 'px'); fit(); setTimeout(fit, 300); // keep the selection bar above the slider panel
 }
 /** Augmented reality: real size (walk around it in the yard) or tabletop size. */
 async function arMenu() {
@@ -578,7 +580,7 @@ function catAll(): CatEntry[] {
   const ops = OPENINGS.map(o => ({ key: o.key, cat: o.cat, name: o.name, icon: o.icon, op: true, words: '', size: `${fmtLen(o.width, { short: true })} × ${fmtLen(o.height, { short: true })}` }));
   const objs = CATALOG.map(c => ({ key: c.key, cat: c.cat, name: c.name, icon: c.icon, op: false, words: '', size: `${fmtLen(c.w, { short: true })} × ${fmtLen(c.d, { short: true })}` }));
   catEntries = [...ops, ...objs].map(x => ({ ...x, group: groupOf(x.cat).toLowerCase(), words: (x.name + ' ' + x.cat + ' ' + ((CAT_BY_KEY[x.key] as any)?.tags || (OPENINGS.find(o => o.key === x.key) as any)?.tags || '') + ' ' + x.key.replace(/-/g, ' ')).toLowerCase() }));
-  for (const e of catEntries as any[]) e.tokens = e.words.split(/[^a-z0-9#½¼¾]+/).filter(Boolean);
+  for (const e of catEntries as any[]) { e.tokens = e.words.split(/[^a-z0-9#½¼¾]+/).filter(Boolean); for (const j of e.words.match(/[a-z0-9]+(?:[-\/][a-z0-9]+)+/g) || []) e.tokens.push(j.replace(/[-\/]/g, '')); }
   return catEntries;
 }
 let thumbsMod: typeof import('./thumbs') | null = null;
@@ -586,7 +588,7 @@ let thumbsMod: typeof import('./thumbs') | null = null;
 /** Quick-inspect before adding: big 3D thumbnail, size, category. */
 async function previewItem(x: any) {
   const it = CAT_BY_KEY[x.key]; const op = OPENINGS.find(o => o.key === x.key); let url = '';
-  try { const T = await import('./thumbs'); url = T.draw(x.key); } catch { /* icon only */ }
+  try { const T = await import('./thumbs'); url = T.drawBig(x.key, 480); } catch { /* icon only */ }
   const sz = it ? `${fmtLen(it.w, { short: true })} W × ${fmtLen(it.d, { short: true })} D × ${fmtLen(it.h, { short: true })} H` : op ? `${fmtLen(op.width, { short: true })} × ${fmtLen(op.height, { short: true })}` : x.size;
   const body = h('div', { class: 'peekbody' }, url ? h('img', { src: url, alt: x.name, class: 'peekimg' }) : h('div', { class: 'peekimg ci' }, x.icon), h('div', {}, h('b', {}, x.name), h('p', { class: 'muted' }, (it?.cat || op?.kind || '') + (it ? ' · ' + groupOf(it.cat) : '')), h('p', {}, sz), h('p', { class: 'muted' }, 'Size can be changed after adding (drag the handles or type it).')));
   const r = await modal('Preview', body, [{ label: 'Back', value: null }, { label: '＋ Add', primary: true, value: 'add' }]); if (r === 'add') pickItem(x.key, x.op);
@@ -604,7 +606,7 @@ function catalogBody(cat: string, docked: boolean) {
     if (cats && !q) { chips.append(h('button', { class: 'tab' + (!curCat ? ' on' : ''), onclick: () => { curCat = ''; draw(); } }, 'All')); for (const c of cats) { const n = all.filter(x => x.cat === c).length; if (n) chips.append(h('button', { class: 'tab' + (c === curCat ? ' on' : ''), onclick: () => { curCat = c; draw(); } }, c, h('span', { class: 'n' }, String(n)))); } }
     chips.style.display = cats && !q ? '' : 'none';
     let list: CatEntry[];
-    if (q) { const ws = q.toLowerCase().split(/\s+/).filter(Boolean); const sing = (w: string) => w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w; list = all.filter((x: any) => ws.every(w => w === x.group || x.tokens.some((t: string) => t.startsWith(sing(w))))); }
+    if (q) { const ws = q.toLowerCase().split(/\s+/).filter(Boolean); const sing = (w: string) => w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w; const hit = (x: any, w: string) => { const j = sing(w.replace(/[-\/]/g, '')); if (x.tokens.some((t: string) => t.startsWith(j))) return true; const parts = w.split(/[-\/]+/).filter(Boolean); return parts.length > 1 && parts.every(p => x.tokens.some((t: string) => t.startsWith(sing(p)))); }; list = all.filter((x: any) => ws.every(w => w === x.group || hit(x, w))); }
     else if (group === 'Recent') list = rec.map(k => all.find(x => x.key === k)!).filter(Boolean);
     else if (group === 'Favorites') list = fav.map(k => all.find(x => x.key === k)!).filter(Boolean);
     else list = all.filter(x => curCat ? x.cat === curCat : cats?.includes(x.cat)).sort((a, b) => (cats?.indexOf(a.cat) ?? 0) - (cats?.indexOf(b.cat) ?? 0));
@@ -1344,9 +1346,9 @@ async function startViewer(code: string) {
   const bar = h('div', { id: 'viewerbar' }, tierChips(p), h('button', { class: 'btn primary', onclick: () => approveModal(p, B) }, '✅ See price & approve'));
   scx.v3 = v3; const modes = h('div', { class: 'pchips' }, h('button', { class: 'chip', onclick: () => { setView('3d'); void SC.dollhouse(scx, true); } }, '🏡 Dollhouse'), h('button', { class: 'chip', onclick: () => setView('walk') }, '🚶 Walk'), h('button', { class: 'chip', onclick: () => setView('3d') }, '🔄 3D'));
   bar.prepend(modes); $('#stage').append(bar); const vbh = () => document.documentElement.style.setProperty('--vbh', bar.offsetHeight + 'px'); vbh(); new ResizeObserver(vbh).observe(bar); fitDirty = true; setView('3d'); renderTotals();
-  const q = new URLSearchParams(location.hash.slice(1).split('&').slice(1).join('&')); const m = q.get('m'), t = q.get('t') as any;
+  const q = hashParams(); const m = q.m, t = q.t as any;
   if (t && ['day', 'golden', 'evening'].includes(t)) { await scx.ensurePresent(); presenter!.setMood(t); const sl = document.querySelector('#presbar input[type=range]') as HTMLInputElement | null; const sync = (x: string) => { if (sl) sl.value = String(Math.round(({ day: 0.12, golden: 0.5, evening: 0.86 } as any)[x] * 100)); }; sync(t); document.getElementById('moods')?.replaceWith(SC.moodChips(scx, t, sync)); }
-  if (m === 'dollhouse') { await SC.dollhouse(scx, true); } else if (m === 'walk' || m === 'tour') { setView('walk'); if (m === 'tour') setTimeout(() => { const pts = SC.tourPoints(store.p); if (pts.length > 1) v3.startTour(pts); }, 600); }
+  if (m === 'dollhouse') { await SC.dollhouse(scx, true); } else if (m === 'walk' || m === 'tour') { setView('walk'); if (m === 'tour') { if (v3.needsBuild) v3.build(); const pts = SC.tourPoints(store.p); if (pts.length > 1) v3.startTour(pts); } } // after the walk build, not a blind timeout
 }
 let tierPick = -1;
 /** Good / Better / Best chips: tap one to see the design in its materials (3D and plan), with its price. */
@@ -1464,11 +1466,13 @@ function displayMenu() {
     h('h4', {}, 'Text size'), h('div', { class: 'row wrap' }, ...[['0.9', 'Small'], ['1', 'Normal'], ['1.15', 'Large'], ['1.3', 'Extra large']].map(([v, l]) => h('button', { class: 'chip' + (ts === v ? ' on' : ''), onclick: () => { localStorage.setItem('p3d-ts', v); applyDisplay(); closeModal(); displayMenu(); } }, l)))), [{ label: 'Done', primary: true }]);
 }
 
+/** Share-link hash params in any order (#v=…&m=walk or #m=walk&v=…). Values are taken raw (the design data may contain + and =). */
+function hashParams(): Record<string, string> { const out: Record<string, string> = {}; for (const part of location.hash.replace(/^#/, '').split('&')) { const i = part.indexOf('='); if (i > 0) out[part.slice(0, i)] = part.slice(i + 1); } return out; }
 // ---------- boot ----------
 function afterLoad() { fitDirty = true; review = null; renderReviewBar(); setUnits(store.p.units); v3.scanKey = ''; underlay = null; plan.scanUnderlay = null; photo.open(store.p.photos[store.p.photos.length - 1] || null); setView('plan'); setTimeout(() => { plan.fit(); v3.fitView(); }, 60); renderTotals(); renderTop(); }
 async function boot() {
   applyDisplay();
-  if (location.hash.startsWith('#v=')) { try { await startViewer(location.hash.slice(3).split('&')[0]); return; } catch (e) { console.error(e); toast('This link is damaged or incomplete.', 6000); } }
+  const hp = hashParams(); if (hp.v) { try { await startViewer(hp.v); return; } catch (e) { console.error(e); toast('This link is damaged or incomplete.', 6000); } }
   requestPersist();
   { const c: any = (navigator as any).connection; if (!localStorage.getItem('p3d-ocr-warm') && c && !c.saveData && (c.type === 'wifi' || c.type === 'ethernet')) setTimeout(() => warmOcr().then(ok => ok && localStorage.setItem('p3d-ocr-warm', '1')), 20000); }
   try { const id = await lastProjectId(); const p = id ? await loadProject(id) : null; if (p) store.load(p); } catch (e) { console.warn(e); }
@@ -1495,7 +1499,7 @@ async function installApp() { if (!installEvt) { modal('Install Primus 3D', h('d
 installBtn.addEventListener('click', installApp);
 (window as any).__installApp = installApp;
 
-(window as any).__p3d = { sc: SC, scx: () => { scx.v3 = v3; return scx; }, presenter: () => presenter, togglePresent, layers: { netOf, setLayer, netArea }, catalog: { CATALOG, OPENINGS, MATS, HEADERS, groupOf }, openCatalog, addAllHeaders, setViewSkin, tierChips,
+(window as any).__p3d = { sc: SC, scx: () => { scx.v3 = v3; return scx; }, presenter: () => presenter, togglePresent, layers: { netOf, setLayer, netArea, layerOrder }, catalog: { CATALOG, OPENINGS, MATS, HEADERS, groupOf }, openCatalog, addAllHeaders, setViewSkin, tierChips,
   catCheck: async () => { const m = await import('./thumbs'); const bad: string[] = []; let meshes = 0; for (const k of [...OPENINGS.map(o => o.key), ...CATALOG.map(c => c.key)]) { try { const g = m.modelFor(k); if (!g) { bad.push(k + ':none'); continue; } let n = 0; g.traverse((x: any) => { if (x.isMesh) n++; }); meshes += n; const T = await import('three'); const b = new T.Box3().setFromObject(g); const sz = b.getSize(new T.Vector3()); if (!n || b.isEmpty() || !(sz.x > 0 && sz.y >= 0 && sz.z > 0) || ![sz.x, sz.y, sz.z].every(Number.isFinite)) bad.push(k + ':empty'); } catch (e: any) { bad.push(k + ':' + e.message); } } return { n: OPENINGS.length + CATALOG.length, meshes, bad }; },
   proposalPdf: async () => { const b = await exportPDF(null, true); const u8 = new Uint8Array(await b.arrayBuffer()); let s = ''; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode(...u8.subarray(i, i + 8192)); return btoa(s); }, contractMenu, priceBookMenu, cageMenu, videoMenu, recordVideo: async (o: any, force?: any) => { const r = await recordVideo(o, force); const u8 = new Uint8Array(await r.blob.arrayBuffer()); let s = ''; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode(...u8.subarray(i, i + 8192)); return { ext: r.ext, how: r.how, size: u8.length, b64: btoa(s) }; }, sizeDialog, parseSize3, roofMenu,
   review: () => review, warmOcr, upload: uploadFiles, poolPreset, setbackIssues, store, plan, v3, photo, addRect, setView, takeoff, setbacks, shareUrl, permit: async () => shareOrDownload(await exportPermitPDF(), fileBase() + '-permit.pdf') };

@@ -7,7 +7,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import { store, roomOutline, pointInPoly, wallDir, wallOpenings } from './model';
+import { store, roomOutline, pointInPoly, wallDir, wallOpenings, polyArea, polyCentroid } from './model';
 import { styleTint } from './styles';
 import { buildSheet, disposeSheet } from './dollhouse';
 export type Mood = 'day' | 'golden' | 'evening';
@@ -25,28 +25,32 @@ export class Presenter {
   on = false; time = 0.3; private sky: THREE.Texture | null = null; private env: THREE.Texture | null = null; private loader = new THREE.TextureLoader();
   private mats = new Map<string, THREE.MeshStandardMaterial>(); private water: THREE.MeshPhysicalMaterial | null = null; private lights: THREE.PointLight[] = [];
   private saved: any = null; composer: EffectComposer | null = null; private gtao: GTAOPass | null = null; ao = true; mood: Mood = 'day'; sheet: THREE.Group | null = null;
+  private texCache = new Map<string, THREE.Texture>(); private groundMat: THREE.MeshStandardMaterial | null = null; private ro: ResizeObserver | null = null; private sheetKey = '';
+  private ctr = new THREE.Vector3(); private rad = 12; private dusk: THREE.Texture | null = null;
   constructor(public v: View3D) {}
   private tex(name: string, kind: 'c' | 'n' | 'r', size: number) {
+    const key = name + kind + size; const hit = this.texCache.get(key); if (hit) return hit;
     const t = this.loader.load(`${BASE}pbr/${name}_${kind}.jpg`); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(1 / size, 1 / size); t.anisotropy = 8;
-    if (kind === 'c') t.colorSpace = THREE.SRGBColorSpace; return t;
+    if (kind === 'c') t.colorSpace = THREE.SRGBColorSpace; this.texCache.set(key, t); return t;
   }
   floorMat(floor: string): THREE.Material | null {
     const P = PBR[floor]; if (!P) return null; const tint = styleTint(store.p, floor) || P.tint; const mk = floor + '|' + (tint || ''); if (this.mats.has(mk)) return this.mats.get(mk)!; const f = FILE[floor] || floor;
-    const m = new THREE.MeshStandardMaterial({ map: this.tex(f, 'c', P.size), normalMap: this.tex(f, 'n', P.size), roughnessMap: this.tex(f, 'r', P.size), roughness: 1, color: tint || '#ffffff', side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1 });
+    const m = new THREE.MeshStandardMaterial({ map: this.tex(f, 'c', P.size), normalMap: this.tex(f, 'n', P.size), roughnessMap: this.tex(f, 'r', P.size), roughness: 1, color: tint || '#ffffff', side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1 }); m.userData.keep = true;
     this.mats.set(mk, m); return m;
   }
   waterMat() {
     if (this.water) return this.water; const n = this.loader.load(`${BASE}pbr/waternormals.jpg`); n.wrapS = n.wrapT = THREE.RepeatWrapping; n.repeat.set(0.35, 0.35);
-    this.water = new THREE.MeshPhysicalMaterial({ color: '#2a9fd6', roughness: 0.05, metalness: 0, transmission: 0, normalMap: n, normalScale: new THREE.Vector2(0.6, 0.6), clearcoat: 1, clearcoatRoughness: 0.05, transparent: true, opacity: 0.92, envMapIntensity: 1.4 });
+    this.water = new THREE.MeshPhysicalMaterial({ color: '#2a9fd6', roughness: 0.05, metalness: 0, transmission: 0, normalMap: n, normalScale: new THREE.Vector2(0.6, 0.6), clearcoat: 1, clearcoatRoughness: 0.05, transparent: true, opacity: 0.92, envMapIntensity: 1.4, depthWrite: false }); this.water.userData.keep = true;
     return this.water;
   }
   async enable() {
     if (this.on) return; const v = this.v; this.on = true;
-    this.saved = { bg: v.scene.background, dims: v.showDims, groundMat: v.ground.material, grid: v.grid.visible };
-    v.renderer.shadowMap.enabled = true; v.renderer.shadowMap.type = THREE.PCFSoftShadowMap; v.renderer.toneMapping = THREE.AgXToneMapping; this.setupComposer();
-    v.sun.castShadow = true; v.sun.shadow.mapSize.set(2048, 2048); v.sun.shadow.bias = -0.0005; v.sun.shadow.normalBias = 0.02;
+    this.saved = { bg: v.scene.background, dims: v.showDims, groundMat: v.ground.material, grid: v.grid.visible, aerial: v.aerial ? v.aerial.visible : true };
+    v.renderer.shadowMap.enabled = true; v.renderer.shadowMap.type = THREE.PCFShadowMap; v.renderer.toneMapping = THREE.AgXToneMapping; this.setupComposer();
+    v.sun.castShadow = true; v.sun.shadow.mapSize.set(2048, 2048); v.sun.shadow.bias = -0.0005; v.sun.shadow.normalBias = 0.02; v.sun.shadow.radius = 3;
     v.showDims = false; v.grid.visible = false;
-    v.ground.material = new THREE.MeshStandardMaterial({ map: this.tex('grass', 'c', 2.5), normalMap: this.tex('grass', 'n', 2.5), roughness: 1, color: '#d8e8c8' }); v.ground.receiveShadow = true;
+    if (!this.groundMat) this.groundMat = new THREE.MeshStandardMaterial({ map: this.tex('grass', 'c', 2.5), normalMap: this.tex('grass', 'n', 2.5), roughness: 1, color: '#d8e8c8' });
+    v.ground.material = this.groundMat; v.ground.receiveShadow = true;
     // PlaneGeometry UVs are 0..1: scale to meters
     for (const k of ['map', 'normalMap'] as const) { const t = (v.ground.material as any)[k] as THREE.Texture; t.repeat.set(400 / 2.5, 400 / 2.5); }
     v.onBuilt = () => this.decorate(); v.onTick = dt => this.tick(dt);
@@ -59,7 +63,8 @@ export class Presenter {
     if (!this.on) return; const v = this.v; this.on = false; const s = this.saved;
     v.renderer.shadowMap.enabled = false; v.sun.castShadow = false; v.renderer.toneMapping = THREE.NoToneMapping; v.renderer.toneMappingExposure = 1;
     v.scene.background = s.bg; v.scene.environment = null; v.showDims = s.dims; v.grid.visible = s.grid; v.ground.material = s.groundMat;
-    this.setDollhouse(false, true); v.renderFn = null; v.sizeHook = null; this.composer?.dispose(); this.composer = null; this.gtao = null; v.hemi.color.set(0xffffff); v.hemi.groundColor.set(0x8d8a80);
+    this.setDollhouse(false, true); v.ground.visible = true; if (v.aerial) v.aerial.visible = s.aerial !== false; v.presenting = false;
+    v.renderFn = null; v.sizeHook = null; this.ro?.disconnect(); this.ro = null; this.gtao?.dispose(); this.composer?.renderTarget1.dispose(); this.composer?.renderTarget2.dispose(); this.composer?.dispose(); this.composer = null; this.gtao = null; v.hemi.color.set(0xffffff); v.hemi.groundColor.set(0x8d8a80);
     v.sun.intensity = 1.4; v.hemi.intensity = 1.6; v.onBuilt = null; v.onTick = null; this.clearLights(); v.needsBuild = true;
   }
   private clearLights() { for (const l of this.lights) l.parent?.remove(l); this.lights = []; }
@@ -67,48 +72,67 @@ export class Presenter {
   decorate() {
     const v = this.v; const box = new THREE.Box3().setFromObject(v.model); const c = box.getCenter(new THREE.Vector3()); const r = Math.max(8, box.getSize(new THREE.Vector3()).length() / 2);
     const cam = v.sun.shadow.camera; cam.left = cam.bottom = -r; cam.right = cam.top = r; cam.near = 0.5; cam.far = 4 * r + 40; cam.updateProjectionMatrix();
-    v.sun.target.position.copy(c); v.sun.position.set(c.x + r * 0.6, r * 1.6 + 10, c.z + r * 0.8);
-    this.clearLights(); const pools: THREE.Vector3[] = [];
+    this.ctr.copy(c); this.rad = r; v.sun.target.position.copy(c);
+    this.clearLights(); const pools: THREE.Vector3[] = []; const P = store.p; const inner = P.rooms.filter(r => !r.outdoor && r.pts.length >= 3).map(r => roomOutline(r));
+    const indoor = (q: THREE.Vector3) => inner.some(pl => pointInPoly({ x: q.x, y: q.z }, pl));
     v.model.traverse((o: any) => {
       if (!o.isMesh) return; if (o.userData?.contact) { o.castShadow = false; o.receiveShadow = false; return; } o.castShadow = true; o.receiveShadow = true;
       if (o.userData?.kind === 'room' && o.userData.floor) { if (o.userData.floor === 'pool') { o.material = this.waterMat(); o.castShadow = false; } else { const m = this.floorMat(o.userData.floor); if (m) { o.material = m; o.castShadow = false; } } }
-      const m = o.material as any; if (m?.color && !m.map && m.transparent && m.opacity < 0.95 && m.opacity > 0.5 && m.color.b > 0.4 && m.color.b > m.color.r * 3 && !m.transmission && !(m.metalness > 0.5)) { o.material = this.waterMat(); o.castShadow = false; pools.push(new THREE.Box3().setFromObject(o).getCenter(new THREE.Vector3())); }
+      const m = o.material as any; if (m?.transparent && m.opacity < 0.95) { m.depthWrite = false; o.castShadow = false; }
+      if (m?.color && !m.map && m.transparent && m.opacity < 0.95 && m.opacity > 0.5 && m.color.b > 0.4 && m.color.b > m.color.r * 3 && !m.transmission && !(m.metalness > 0.5)) { const pc = new THREE.Box3().setFromObject(o).getCenter(new THREE.Vector3()); if (!indoor(pc)) { o.material = this.waterMat(); o.castShadow = false; pools.push(pc); } }
     });
-    for (const p of pools.slice(0, 4)) { const l = new THREE.PointLight('#4fc3ff', 0, 7, 1.6); l.position.set(p.x, p.y + 0.05, p.z); v.scene.add(l); this.lights.push(l); }
+    for (const p of pools.slice(0, 4)) { const l = new THREE.PointLight('#4fc3ff', 0, 6, 2); l.position.set(p.x, p.y - 0.35, p.z); l.userData.pool = true; v.scene.add(l); this.lights.push(l); }
     // warm glow from the house at night: a few lights inside, near the middle of each indoor area
-    const rooms: THREE.Vector3[] = []; v.model.traverse((o: any) => { if (o.isMesh && o.userData?.kind === 'room' && !/grass|mulch|rock|soil|pavers|concrete|travertine|stamped|pool/.test(o.userData.floor)) rooms.push(new THREE.Box3().setFromObject(o).getCenter(new THREE.Vector3())); });
-    for (const p of rooms.slice(0, 6)) { const l = new THREE.PointLight('#ffc27a', 0, 9, 1.4); l.position.set(p.x, 2.2, p.z); v.scene.add(l); this.lights.push(l); }
+    const rooms = P.rooms.filter(r => !r.outdoor && r.pts.length >= 3 && !/grass|mulch|rock|soil|pavers|concrete|travertine|stamped|pool/.test((r as any).floor || '')).map(r => ({ r, o: roomOutline(r) })).sort((a, b) => polyArea(b.o) - polyArea(a.o)).slice(0, 6);
+    for (const { o } of rooms) { let q = polyCentroid(o); if (!pointInPoly(q, o)) q = o[0]; const l = new THREE.PointLight('#ffc27a', 0, 7, 2); l.position.set(q.x, 2.1, q.y); l.userData.room = true; v.scene.add(l); this.lights.push(l); }
     // window-portal bounce: a soft warm light just inside each window / glass door (interior side)
-    const P = store.p; const inner = P.rooms.filter(r => !r.outdoor && r.pts.length >= 3).map(r => roomOutline(r)); let nW = 0;
-    for (const w of P.walls) { if (nW >= 8) break; const d = wallDir(w); const n = { x: -d.y, y: d.x };
-      for (const o of wallOpenings(P, w)) { if (nW >= 8 || !(o.kind === 'window' || o.kind === 'slider')) continue; const c = { x: w.a.x + d.x * o.t, y: w.a.y + d.y * o.t };
-        for (const s of [1, -1]) { const q = { x: c.x + n.x * 0.7 * s, y: c.y + n.y * 0.7 * s }; if (!inner.some(pl => pointInPoly(q, pl))) continue; const l = new THREE.PointLight('#ffe6c4', 0, 4.5, 2); l.position.set(q.x, Math.min(w.height - 0.3, o.sill + o.height * 0.6), q.y); l.userData.portal = true; v.scene.add(l); this.lights.push(l); nW++; break; } } }
+    let nW = 0;
+    for (const w of P.walls) { if (nW >= 6) break; const d = wallDir(w); const n = { x: -d.y, y: d.x };
+      for (const o of wallOpenings(P, w)) { if (nW >= 6 || !(o.kind === 'window' || o.kind === 'slider')) continue; const c = { x: w.a.x + d.x * o.t, y: w.a.y + d.y * o.t };
+        for (const s of [1, -1]) { const q = { x: c.x + n.x * 0.7 * s, y: c.y + n.y * 0.7 * s }; if (!inner.some(pl => pointInPoly(q, pl))) continue; const l = new THREE.PointLight('#ffe6c4', 0, 3.5, 2); l.position.set(q.x, Math.min(w.height - 0.3, o.sill + o.height * 0.6), q.y); l.userData.portal = true; v.scene.add(l); this.lights.push(l); nW++; break; } } }
     if (v.dollhouse) this.syncSheet();
     this.setTime(this.time);
   }
-  /** 0 = midday, 0.5 = sunset, 1 = night. */
+  /** 0 = midday, 0.5 = golden hour (low warm sun), 1 = night. The sun really moves: high in the south-east at midday, low in the west at golden hour. */
   setTime(t: number) {
-    this.time = t; const v = this.v; const day = 1 - THREE.MathUtils.smoothstep(t, 0.35, 0.85); const night = THREE.MathUtils.smoothstep(t, 0.5, 0.9);
-    v.sun.intensity = 0.05 + 1.8 * day; v.sun.color.set(t > 0.35 && t < 0.75 ? '#ffb070' : '#fff6e8'); v.hemi.intensity = 0.08 + 0.35 * day;
-    (v.scene as any).environmentIntensity = 0.05 + 0.6 * day; (v.scene as any).backgroundIntensity = 0.04 + 0.96 * day; v.renderer.toneMappingExposure = 0.85 + 0.35 * night;
-    for (const l of this.lights) l.intensity = l.userData.portal ? 1.6 + 2.2 * night : (l.color.getHex() === 0x4fc3ff ? 18 : 10) * night + (l.color.getHex() === 0x4fc3ff ? 0 : 1.2 * day);
-    v.renderer.toneMappingExposure = (0.95 + 0.45 * night) * ((store.p as any).style?.exposure || 1); v.hemi.color.set(t > 0.35 && t < 0.75 ? '#ffe2c0' : '#fff4e2'); v.hemi.groundColor.set('#b8a58a');
+    this.time = t; const v = this.v; const day = 1 - THREE.MathUtils.smoothstep(t, 0.4, 0.8); const night = THREE.MathUtils.smoothstep(t, 0.55, 0.9); const gold = Math.max(0, 1 - Math.abs(t - 0.5) / 0.22);
+    const elev = THREE.MathUtils.degToRad(THREE.MathUtils.lerp(62, 9, THREE.MathUtils.smoothstep(t, 0.05, 0.5)) + (t > 0.5 ? -14 * night : 0) + 0.01), az = THREE.MathUtils.degToRad(THREE.MathUtils.lerp(150, 255, THREE.MathUtils.smoothstep(t, 0.05, 0.55)));
+    const D = this.rad * 2 + 20, c = this.ctr; v.sun.position.set(c.x + Math.sin(az) * Math.cos(Math.max(elev, 0.12)) * D, c.y + Math.sin(Math.max(elev, 0.12)) * D, c.z - Math.cos(az) * Math.cos(Math.max(elev, 0.12)) * D); v.sun.target.position.copy(c); v.sun.target.updateMatrixWorld();
+    v.sun.intensity = 0.04 + 2.4 * day * (1 - 0.25 * gold); v.sun.color.set(gold > 0.15 ? '#ffa860' : '#fff6e8'); v.hemi.intensity = 0.1 + 0.45 * day;
+    (v.scene as any).environmentIntensity = 0.06 + 0.7 * day * (1 - 0.3 * gold); (v.scene as any).backgroundIntensity = night > 0.3 ? 1 : 0.35 + 0.65 * day;
+    if (!v.dollhouse && this.sky) v.scene.background = night > 0.3 ? this.duskSky() : this.sky;
+    for (const l of this.lights) l.intensity = l.userData.portal ? 0.5 * day + 2.2 * night : l.userData.pool ? 7 * night : 7 * night + 0.6 * day;
+    v.renderer.toneMappingExposure = (1.28 - 0.18 * gold * day + 0.1 * night) * ((store.p as any).style?.exposure || 1); v.hemi.color.set(gold > 0.15 ? '#ffd8b0' : '#fff4e2'); v.hemi.groundColor.set('#b8a58a');
+  }
+  /** Evening sky: deep blue overhead fading to a warm glow at the horizon (instead of a dimmed noon sky). */
+  private duskSky() {
+    if (this.dusk) return this.dusk; const cv = document.createElement('canvas'); cv.width = 4; cv.height = 256; const g = cv.getContext('2d')!; const gr = g.createLinearGradient(0, 0, 0, 256);
+    gr.addColorStop(0, '#0b1430'); gr.addColorStop(0.32, '#1d2f5e'); gr.addColorStop(0.46, '#6a5a8a'); gr.addColorStop(0.5, '#f0a46a'); gr.addColorStop(0.53, '#3a3440'); gr.addColorStop(1, '#141418'); g.fillStyle = gr; g.fillRect(0, 0, 4, 256);
+    const t = new THREE.CanvasTexture(cv); t.mapping = THREE.EquirectangularReflectionMapping; t.colorSpace = THREE.SRGBColorSpace; this.dusk = t; return t;
   }
   setMood(m: Mood) { this.mood = m; this.setTime(MOOD_T[m]); }
   private setupComposer() {
     const v = this.v; if (this.composer) return; const R = v.renderer; const sz = R.getSize(new THREE.Vector2()); const small = Math.min(sz.x, sz.y) < 700 || matchMedia('(pointer: coarse)').matches;
-    const comp = new EffectComposer(R); comp.setPixelRatio(small ? 1 : Math.min(R.getPixelRatio(), 1.5)); comp.setSize(sz.x, sz.y);
+    const rt = new THREE.WebGLRenderTarget(sz.x, sz.y, { type: THREE.HalfFloatType, samples: 4 }); // MSAA: crisp edges in Realistic
+    const comp = new EffectComposer(R, rt); comp.setPixelRatio(small ? 1 : Math.min(R.getPixelRatio(), 1.5)); comp.setSize(sz.x, sz.y);
     comp.addPass(new RenderPass(v.scene, v.camera)); const g = new GTAOPass(v.scene, v.camera, sz.x, sz.y); g.blendIntensity = 0.8; (g as any).updateGtaoMaterial?.({ radius: 0.45, distanceExponent: 1.5, thickness: 1, scale: 1, samples: small ? 8 : 16 }); comp.addPass(g); comp.addPass(new OutputPass());
+    // see-through things (screen cage, glass, water) must not cast AO halos or hide the interior
+    const ov = (g as any)._overrideVisibility.bind(g); (g as any)._overrideVisibility = () => { ov(); v.scene.traverse((o: any) => { const m = o.material; if (o.isMesh && o.visible && m && !Array.isArray(m) && m.transparent && m.opacity < 0.95) { o.visible = false; (g as any)._visibilityCache.push(o); } }); };
     this.composer = comp; this.gtao = g; v.renderFn = () => { if (this.ao && this.composer) this.composer.render(); else v.renderer.render(v.scene, v.camera); };
     v.sizeHook = (w, h) => { const pr = v.renderer.getPixelRatio(); this.composer?.setPixelRatio(pr === 1 ? 1 : (small ? 1 : Math.min(pr, 1.5))); this.composer?.setSize(w / pr, h / pr); };
-    new ResizeObserver(() => { if (!this.composer) return; const s2 = v.renderer.getSize(new THREE.Vector2()); this.composer.setSize(s2.x, s2.y); }).observe(v.host);
+    this.ro = new ResizeObserver(() => { if (!this.composer) return; const s2 = v.renderer.getSize(new THREE.Vector2()); this.composer.setSize(s2.x, s2.y); }); this.ro.observe(v.host);
   }
   /** Blueprint dollhouse: plan sheet on a drafting table, roof and ceilings off, white wall caps. */
   setDollhouse(on: boolean, quiet = false) {
     const v = this.v; if (v.dollhouse === on && !quiet) return; v.dollhouse = on;
-    if (!on) { if (this.sheet) { v.scene.remove(this.sheet); disposeSheet(this.sheet); this.sheet = null; } if (!quiet) { v.ground.visible = true; if (this.sky) v.scene.background = this.sky; if (v.aerial) v.aerial.visible = true; } v.needsBuild = true; return; }
+    if (!on) { if (this.sheet) { v.scene.remove(this.sheet); disposeSheet(this.sheet); this.sheet = null; this.sheetKey = ''; } if (!quiet) { v.ground.visible = true; if (v.aerial) v.aerial.visible = true; this.setTime(this.time); } v.needsBuild = true; return; }
     v.ground.visible = false; if (v.aerial) v.aerial.visible = false; v.scene.background = new THREE.Color('#e9e2d6'); v.needsBuild = true;
   }
-  syncSheet() { const v = this.v; if (this.sheet) { v.scene.remove(this.sheet); disposeSheet(this.sheet); } this.sheet = buildSheet(store.p, v.renderer); v.scene.add(this.sheet); v.ground.visible = false; }
+  /** Rebuild the paper only when the plan or title block changed (a 2048px canvas is costly). */
+  syncSheet() { const v = this.v; const P: any = store.p; const key = hashStr(JSON.stringify([P.walls, P.rooms, P.objects, P.name, P.address, P.northDeg, P.units]));
+    if (this.sheet && key === this.sheetKey) { if (!this.sheet.parent) v.scene.add(this.sheet); v.ground.visible = false; return; }
+    if (this.sheet) { v.scene.remove(this.sheet); disposeSheet(this.sheet); } this.sheet = buildSheet(store.p, v.renderer); this.sheetKey = key; v.scene.add(this.sheet); v.ground.visible = false; }
   tick(dt: number) { if (this.water?.normalMap) { this.water.normalMap.offset.x += dt * 0.02; this.water.normalMap.offset.y += dt * 0.013; } }
 }
+
+function hashStr(s: string) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); }

@@ -1,7 +1,7 @@
 // Parametric catalog of standard home items. All geometry is procedural (generated in code),
 // so there are no third-party model files or licenses involved. Sizes are common US standards.
 const IN = 0.0254, FT = 0.3048;
-export type Footprint = 'rect' | 'circle';
+export type Footprint = 'rect' | 'circle' | 'arc';
 export interface CatItem { key: string; cat: string; name: string; w: number; d: number; h: number; elev?: number; color: string; shape: string; fp?: Footprint; finish?: string; wallAlign?: boolean; ceiling?: boolean; icon: string;
   /** material set for Good / Better / Best (MATS key) */ mset?: string; /** extra fields copied onto the placed object (pool shape, …) */ init?: Record<string, any>; /** extra search words */ tags?: string; /** snaps to lot lines (fences, walls) */ lotAlign?: boolean }
 /** One material choice. Index 0 = Good (as drawn), 1 = Better, 2 = Best. `top` is the countertop colour for cabinets. */
@@ -352,8 +352,8 @@ X('gate-chain', 'Fences & gates', 'Chain link gate 4\'', f(4), i(2), f(4), '#a9a
 X('gate-drive', 'Fences & gates', 'Double drive gate 12\'', f(12), i(4), f(6), '#b89a6e', 'gateDouble', '🚪', { mset: 'fenceWood', lotAlign: true });
 X('gate-drive-alum', 'Fences & gates', 'Aluminum double drive gate 12\'', f(12), i(2), f(5), '#222222', 'gateRailDouble', '🚪', { mset: 'fenceAlum', lotAlign: true });
 // ---------- Walls & edging ----------
-X('ret-wall', 'Walls & edging', 'Retaining wall 2\' · 10\'', f(10), i(12), f(2), '#a39c90', 'wallCap', '🧱', { mset: 'wallBlock', lotAlign: true });
-X('ret-wall3', 'Walls & edging', 'Retaining wall 3\' · 20\'', f(20), i(14), f(3), '#a39c90', 'wallCap', '🧱', { mset: 'wallBlock', lotAlign: true });
+X('ret-wall', 'Walls & edging', 'Retaining wall 2\' · 10\'', f(10), i(12), f(2), '#a39c90', 'retBlock', '🧱', { mset: 'wallBlock', lotAlign: true });
+X('ret-wall3', 'Walls & edging', 'Retaining wall 3\' · 20\'', f(20), i(14), f(3), '#a39c90', 'retBlock', '🧱', { mset: 'wallBlock', lotAlign: true });
 X('seat-wall', 'Walls & edging', 'Seat wall 18" · 10\'', f(10), i(14), i(18), '#e8e2d6', 'wallCap', '🪑', { mset: 'wallBlock' });
 X('garden-wall', 'Walls & edging', 'Garden / privacy wall 6\' · 16\'', f(16), i(8), f(6), '#e8e2d6', 'wallCap', '🧱', { mset: 'wallBlock', lotAlign: true, tags: 'cbs stucco' });
 X('column-pier', 'Walls & edging', 'Entry pier / column 2x2', f(2), f(2), f(5), '#e8e2d6', 'pier', '🏛️', { mset: 'wallBlock' });
@@ -527,7 +527,6 @@ X('la-ironing', 'Laundry & utility', 'Ironing board cabinet (in-wall)', i(16), i
 X('hose-bib', 'Sheds & equipment', 'Hose bib (spigot)', i(4), i(3), i(4), '#b9bcbf', 'hose', '🚰', { wallAlign: true, elev: i(18) });
 X('irr-controller', 'Sheds & equipment', 'Irrigation controller', i(10), i(4), i(12), '#7a8a6a', 'panelBox', '💦', { wallAlign: true, elev: i(48), tags: 'sprinkler timer' });
 X('rain-barrel', 'Sheds & equipment', 'Rain barrel 55 gal', i(24), i(24), i(36), '#3d5f3d', 'cylinder', '🛢️', { fp: 'circle' });
-X('out-shower', 'Sheds & equipment', 'Outdoor shower', i(36), i(36), i(84), '#cfd3d6', 'shower', '🚿');
 X('hoop', 'Sheds & equipment', 'Basketball hoop', i(48), i(48), i(120), '#2d2d2d', 'hoop', '🏀');
 X('gutter', 'Walls & edging', 'Gutter + downspout 20\'', f(20), i(6), i(6), '#f2f2f0', 'box', '〰️', { elev: f(9), tags: 'seamless aluminum' });
 for (const c of CATALOG) if (!c.mset) {
@@ -543,11 +542,11 @@ for (const c of CATALOG) if (!c.mset) {
 X('printer', 'Furniture', 'Printer / copier stand', i(24), i(20), i(30), '#d9dbdd', 'box', '🖨️', { tags: 'printer copier office scanner fax' });
 X('printer-big', 'Furniture', 'Office copier (floor) 30"', i(30), i(26), i(40), '#c9ccd0', 'box', '🖨️', { tags: 'printer copier office' });
 // ---- Dec 11: retaining walls + everyday items that were missing ----
-X('ret-block', 'Walls & edging', 'Segmental block retaining wall 3\' · 16\'', f(16), i(12), f(3), '#a39c90', 'wallCap', '🧱', { mset: 'wallBlock', lotAlign: true, tags: 'retaining block wall segmental keystone allan versa-lok' });
-X('ret-stone', 'Walls & edging', 'Natural stone retaining wall 2\' · 12\'', f(12), i(18), f(2), '#8f8777', 'rocks', '🪨', { finish: 'stone', tags: 'retaining stone wall boulder dry stack fieldstone' });
-X('ret-timber', 'Walls & edging', 'Timber retaining wall 2\' · 12\'', f(12), i(8), f(2), '#7a5a3c', 'wallCap', '🪵', { finish: 'wood', tags: 'retaining timber wall landscape tie wood sleeper' });
-X('ret-tier', 'Walls & edging', 'Tiered garden retaining wall (2 steps) 16\'', f(16), i(36), f(3), '#a39c90', 'wallCap', '🧱', { finish: 'stone', tags: 'retaining tiered terrace curved garden wall planter' });
-X('ret-curve', 'Walls & edging', 'Curved retaining wall 18" · 10\'', f(10), i(10), i(18), '#b0a898', 'wallCap', '🧱', { mset: 'wallBlock', tags: 'retaining curved block wall garden border' });
+X('ret-block', 'Walls & edging', 'Segmental block retaining wall 3\' · 16\'', f(16), i(12), f(3), '#a39c90', 'retBlock', '🧱', { mset: 'wallBlock', lotAlign: true, tags: 'retaining block wall segmental keystone allan versa-lok' });
+X('ret-stone', 'Walls & edging', 'Natural stone retaining wall 2\' · 12\'', f(12), i(18), f(2), '#8f8777', 'retStone', '🪨', { finish: 'stone', tags: 'retaining stone wall boulder dry stack fieldstone' });
+X('ret-timber', 'Walls & edging', 'Timber retaining wall 2\' · 12\'', f(12), i(8), f(2), '#7a5a3c', 'retTimber', '🪵', { finish: 'wood', tags: 'retaining timber wall landscape tie wood sleeper' });
+X('ret-tier', 'Walls & edging', 'Tiered garden retaining wall (2 steps) 16\'', f(16), i(36), f(3), '#a39c90', 'retTier', '🧱', { finish: 'stone', tags: 'retaining tiered terrace curved garden wall planter' });
+X('ret-curve', 'Walls & edging', 'Curved retaining wall 18" · 10\'', f(10), f(3), i(18), '#b0a898', 'retCurve', '🧱', { fp: 'arc', mset: 'wallBlock', tags: 'retaining curved block wall garden border' });
 X('seat-wall-cap', 'Walls & edging', 'Masonry seating wall w/ coping 20" · 12\'', f(12), i(16), i(20), '#e8e2d6', 'wallCap', '🪑', { mset: 'wallBlock', tags: 'seat wall seating masonry coping cap bench wall' });
 X('cap-wall', 'Walls & edging', 'Cap / coping wall 30" · 10\'', f(10), i(12), i(30), '#d9d2c4', 'wallCap', '🧱', { mset: 'wallBlock', tags: 'cap coping knee wall pony wall' });
 X('planter-bed', 'Walls & edging', 'Masonry planter bed 3x8', f(8), f(3), i(24), '#d9d2c4', 'raisedBed', '🌷', { tags: 'planter bed box flower garden' });
@@ -608,5 +607,6 @@ export function syncSizeName(o: { kind: string; name: string; w: number; d: numb
 }
 
 // search synonyms (Dec 11)
-const SYN: [RegExp, string][] = [[/ret-|retain|seat-wall|garden-wall|cap-wall/, 'retaining block wall seat wall'], [/palm/, 'palm tree tropical'], [/shower/, 'shower bath'], [/fan/, 'fan ceiling fan'], [/light|lamp|sconce|pendant|recessed/, 'light lighting'], [/^ac|condenser|hvac|mini-split/, 'ac air conditioner hvac'], [/fence|gate/, 'fence gate privacy'], [/hedge|shrub|bush/, 'hedge shrub bush privacy'], [/tub/, 'tub bathtub bath'], [/vanity/, 'vanity sink bathroom']];
+const SYN: [RegExp, string][] = [[/ret-|retain|seat-wall|garden-wall|cap-wall/, 'retaining block wall seat wall'], [/palm/, 'palm tree tropical'], [/shower/, 'shower bath'], [/fan/, 'fan ceiling fan'], [/light|lamp|sconce|pendant|recessed/, 'light lighting'], [/^ac|condenser|hvac|mini-split/, 'ac air conditioner hvac'], [/fence|gate/, 'fence gate privacy'], [/hedge|shrub|bush/, 'hedge shrub bush privacy'], [/tub/, 'tub bathtub bath'], [/vanity/, 'vanity sink bathroom'], [/sofa|couch|sectional|loveseat|settee/, 'sofa couch settee'], [/tv|media/, 'tv stand media console entertainment'], [/grass|sod|lawn|turf/, 'lawn grass sod turf yard'], [/^ac|condenser|mini-split/, 'a/c ac']];
+{ const seen = new Set<string>(); for (let i = CATALOG.length - 1; i >= 0; i--) { if (seen.has(CATALOG[i].key)) CATALOG.splice(i, 1); else seen.add(CATALOG[i].key); } } // one entry per key
 for (const c of CATALOG) { const k = c.key + ' ' + c.name.toLowerCase(); for (const [re, t] of SYN) if (re.test(k)) c.tags = ((c as any).tags || '') + ' ' + t; }

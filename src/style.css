@@ -256,3 +256,18 @@ body.desk .mi:hover { background: #f3efe8; }
 body:has(#viewerbar) #presbar { bottom: calc(var(--vbh, 70px) + 26px + var(--sb, 0px)) !important; }
 /* shared viewer: the bottom bar already has the mode + tier chips, keep the lighting panel to one tidy row */
 body:has(#viewerbar) #presbar .pacts, body:has(#viewerbar) #presbar .tiers { display: none; }
+
+.card .peek { width: 40px; height: 40px; left: 2px; top: 2px; font-size: 17px; display: flex; align-items: center; justify-content: center; }
+
+/* Dec 11 QA: compact presentation bar; collapsible on phones; never over Walk's room chips */
+#presbar .pmore { display: none; }
+#app[data-view="walk"] #presbar { display: none; }
+@media (max-width: 700px) {
+  #presbar { width: calc(100vw - 16px); padding: 6px 8px; gap: 4px; bottom: calc(8px + var(--sb, 0px)); }
+  #presbar .pmore { display: inline-flex; }
+  #presbar .prow2 { display: none; } #presbar.open .prow2 { display: flex; }
+  #presbar .chip { min-height: 38px; padding: 0 10px; font-size: 14px; }
+  #presbar #moods .chip { padding: 0 8px; }
+  #presbar .prow > span { display: none; }
+  #presbar .btn { min-width: 40px; min-height: 40px; }
+}

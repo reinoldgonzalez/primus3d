@@ -4,7 +4,7 @@ import { placeLabel, labelsReset } from './labels';
 import { store, visibleProject, Pt, Wall, Opening, Obj, Project, uid, dist, wallLen, wallDir, pointOnWall, projectOnSeg, polyArea, polyCentroid, pointInPoly, objCorners, wallOpenings, FLOORS, OBJECT_PRESETS, Selection, OpeningKind } from './model';
 import { fmtLen, fmtArea, getUnits, FT, IN } from './units';
 import { OPENING_BY_KEY, HEADER_BY_KEY, headerLen, syncSizeName } from './catalog';
-import { poolOutline, offsetOutline } from './outline';
+import { poolOutline, offsetOutline, arcBand } from './outline';
 import { roofPlanShape } from './roof';
 import { netOf, Net } from './layers';
 import { cageCfg, cagePosts } from './cage';
@@ -609,6 +609,7 @@ export function drawPlan(c: CanvasRenderingContext2D, P0: Project, v: ViewXf, W:
     const poly = (pts: Pt[]) => { const cr = Math.cos(ob.rot), sr = Math.sin(ob.rot); c.beginPath(); pts.forEach((q, i) => { const X = ob.x + q.x * cr - q.y * sr, Y = ob.y + q.x * sr + q.y * cr; i ? c.lineTo(X, Y) : c.moveTo(X, Y); }); c.closePath(); };
     const nt = NET.get(ob.id); const clipped = !!nt?.cut && nt.cuttable; if (clipped) { c.save(); netPath(c, nt!); c.clip('evenodd'); }
     if (isPool) { const ol = poolOutline(ob.shape || OBJECT_PRESETS[ob.kind]?.init?.shape || 'rect', ob.w, ob.d); const dk = (ob as any).deck || 0; if (dk > 0.05) { const cp = offsetOutline(ol, 12 * IN); poly(offsetOutline(cp, dk)); c.fillStyle = '#e9dcc4aa'; c.fill(); c.setLineDash([4 * px, 3 * px]); c.strokeStyle = '#a08a68'; c.lineWidth = 1 * px; c.stroke(); c.setLineDash([]); } poly(offsetOutline(ol, 12 * IN)); c.fillStyle = '#e4dccbcc'; c.fill(); c.strokeStyle = '#8a8070'; c.lineWidth = 1 * px; c.stroke(); poly(ol); }
+    else if (fp === 'arc') poly(arcBand(ob.w, ob.d, Math.min(10 * IN, ob.d * 0.6)));
     else if (fp === 'circle') c.ellipse(ob.x, ob.y, ob.w / 2, ob.d / 2, ob.rot, 0, Math.PI * 2); else cs.forEach((q, i) => i ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y)); c.closePath();
     c.fillStyle = ob.color + 'cc'; c.fill(); const isSel = o.sel?.kind === 'object' && o.sel.id === ob.id; c.strokeStyle = isSel ? '#1c7ed6' : '#555'; c.lineWidth = (isSel ? 2.5 : 1) * px; c.stroke();
     // front marker
