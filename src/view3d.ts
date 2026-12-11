@@ -27,6 +27,12 @@ export class View3D {
   private yaw = 0; private pitch = 0; private keys = new Set<string>(); private joy = { x: 0, y: 0 }; private lastT = 0;
   private drag: any = null;
   clipPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 2.4);
+  /** presentation post-processing (AO) render + resize hook */ renderFn: (() => void) | null = null; sizeHook: ((w: number, h: number) => void) | null = null;
+  dollhouse = false; eyeH = 1.6; walkSegs: { ax: number; ay: number; bx: number; by: number; r: number }[] = [];
+  glide: { fx: number; fz: number; tx: number; tz: number; t: number; dur: number } | null = null; walkTarget: { x: number; z: number; stuck: number } | null = null;
+  tour: { curve: THREE.CatmullRomCurve3; t: number; dur: number } | null = null; onWalkTick: (() => void) | null = null; onWallTap: ((kind: string, id: string, floor?: string) => void) | null = null;
+  getYaw() { return this.yaw; }
+  renderFrame() { if (this.renderFn) this.renderFn(); else this.renderer.render(this.scene, this.camera); }
 
   constructor(public host: HTMLElement, public hooks: Hooks3D) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -76,12 +82,13 @@ export class View3D {
     disposeGroup(this.model); this.model.clear();
     const wallMat = new THREE.MeshStandardMaterial({ color: '#f4f1ea', roughness: 0.85 });
     const wallMats = new Map<string, THREE.Material>(); const wm = (c: string) => { if (!wallMats.has(c)) { const m = wallMat.clone(); (m as any).color.set(c); wallMats.set(c, m); } return wallMats.get(c)!; };
-    for (const w of P.walls) { const ww = this.lowWalls && this.mode === 'orbit' ? { ...w, height: Math.min(w.height, 1.0) } : w; this.model.add(buildWall(P, ww as Wall, wm(w.color || '#f4f1ea'), this.showHeaders && this.mode === 'orbit' && !this.presenting)); }
+    for (const w of P.walls) { const ww = this.lowWalls && this.mode === 'orbit' ? { ...w, height: Math.min(w.height, 1.0) } : w; const wg = buildWall(P, ww as Wall, wm(w.color || '#f4f1ea'), this.showHeaders && this.mode === 'orbit' && !this.presenting); wg.userData.wallGroup = true; if (this.dollhouse) { const L = wallLen(w), d = wallDir(w); const cap = new THREE.Mesh(new THREE.BoxGeometry(L + w.thickness, 0.012, w.thickness + 0.004), CAP_MAT); cap.position.set((w.a.x + w.b.x) / 2, ww.height + 0.006, (w.a.y + w.b.y) / 2); cap.rotation.y = -Math.atan2(d.y, d.x); cap.userData = { kind: 'wall', id: w.id }; wg.add(cap); } this.model.add(wg); }
+    this.walkSegs = walkSegments(P);
     // pool screen cages on areas
     if (P.rooms.some(r => (r as any).cage && !r.hidden)) { if (cage3d) { for (const r of P.rooms) if ((r as any).cage && !r.hidden) { try { const g = cage3d.buildCage(r); if (g) this.model.add(g); } catch (e) { console.warn('cage', e); } } }
       else if (!cageLoading) { cageLoading = true; import('./cage3d').then(m => { cage3d = m; this.needsBuild = true; }); } }
     // automatic roof: always in Present (unless turned off), on demand in the 3D editor
-    if (this.mode !== 'walk' && !this.lowWalls && P.walls.length >= 3 && (this.presenting ? (P as any).roof?.show !== false : this.showRoof)) {
+    if (this.mode !== 'walk' && !this.lowWalls && !this.dollhouse && P.walls.length >= 3 && (this.presenting ? (P as any).roof?.show !== false : this.showRoof)) {
       if (roof3d) { try { const g = roof3d.buildRoof(P); if (g) this.model.add(g); } catch (e) { console.warn('roof', e); } }
       else if (!roofLoading) { roofLoading = true; import('./roof3d').then(m => { roof3d = m; this.needsBuild = true; }); } }
     const NET = netOf(P);
@@ -94,7 +101,7 @@ export class View3D {
       const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: FLOORS[r.floor]?.color || '#ccc', roughness: 0.8, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1 }));
       m.position.y = 0.002; m.userData = { kind: 'room', id: r.id, floor: r.floor }; this.model.add(m);
       if (r.curb) { const pts = outl.map(p => new THREE.Vector3(p.x, 0.06, p.y)); pts.push(pts[0].clone()); const tube = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0), Math.max(16, pts.length * 3), 0.07, 6, false), new THREE.MeshStandardMaterial({ color: '#cfc9bd', roughness: 0.95 })); tube.userData = { kind: 'room', id: r.id }; this.model.add(tube); }
-      if (!r.outdoor && r.showCeiling && (this.showCeilings || this.mode === 'walk')) { const c = new THREE.Mesh(g.clone(), new THREE.MeshStandardMaterial({ color: '#fbfaf6', side: THREE.DoubleSide })); c.position.y = r.ceilingHeight; c.userData = { kind: 'room', id: r.id }; this.model.add(c); }
+      if (!r.outdoor && r.showCeiling && !this.dollhouse && (this.showCeilings || this.mode === 'walk')) { const c = new THREE.Mesh(g.clone(), new THREE.MeshStandardMaterial({ color: '#fbfaf6', side: THREE.DoubleSide })); c.position.y = r.ceilingHeight; c.userData = { kind: 'room', id: r.id }; this.model.add(c); }
       if (this.showDims) { const c = polyCentroid(outl); this.model.add(lbl(`${r.name}<br><small>${fmtArea(nr ? nr.area : polyArea(outl))}${nr?.cut ? ' net' : ''}</small>`, c.x, 0.05, c.y, 'room')); }
     }
     if (P.objects.length && !catalog3d && !catalogLoading) { catalogLoading = true; import('./catalog3d').then(m => { catalog3d = m; this.needsBuild = true; }); }
@@ -104,8 +111,12 @@ export class View3D {
       else g = new THREE.Mesh(new THREE.BoxGeometry(o.w, o.h, o.d), new THREE.MeshStandardMaterial({ color: o.color })), g.position.y = o.h / 2;
       const nt = NET.get(o.id); if (catalog3d && nt?.cut && nt.cuttable && isSurfaceObj(o)) g = catalog3d.buildCutSlab(localRings(nt.mp, o), o.h, o.color, o.finish || it?.finish);
       let lift = 0; if (it?.shape === 'pool') for (const n of P.objects) { const ni = CAT_BY_KEY[n.kind]; if (n === o || !ni || n.h > 0.35 || !/Patios|Decks|Ground/.test(ni.cat)) continue; const c = Math.cos(n.rot), sn = Math.sin(n.rot); const lx = (o.x - n.x) * c + (o.y - n.y) * sn, ly = -(o.x - n.x) * sn + (o.y - n.y) * c; if (Math.abs(lx) < n.w / 2 && Math.abs(ly) < n.d / 2) lift = Math.max(lift, n.elev + n.h); }
+      // anything that is not itself a ground surface sits ON the patio / deck / drive under it (no sinking into the slab)
+      if (it?.shape !== 'pool' && !isSurfaceObj(o) && o.elev < 0.05) for (const n of P.objects) { if (n === o || !isSurfaceObj(n) || /pool|spa/.test(n.kind) || CAT_BY_KEY[n.kind]?.shape === 'pool') continue; const c = Math.cos(n.rot), sn = Math.sin(n.rot); const lx = (o.x - n.x) * c + (o.y - n.y) * sn, ly = -(o.x - n.x) * sn + (o.y - n.y) * c; if (Math.abs(lx) < n.w / 2 && Math.abs(ly) < n.d / 2 && (!nt || true)) { const nn = NET.get(n.id); if (nn?.cut && nn.area < 1e-3) continue; lift = Math.max(lift, n.elev + n.h); } }
       const holder = new THREE.Group(); holder.add(g); holder.position.set(o.x, o.elev + lift, o.y); holder.rotation.y = -o.rot;
-      holder.traverse((m: any) => { if (m.isMesh) m.userData = { kind: 'object', id: o.id }; }); this.model.add(holder);
+      holder.traverse((m: any) => { if (m.isMesh) m.userData = { kind: 'object', id: o.id }; }); holder.userData.objHolder = true;
+      if (it && !isSurfaceObj(o) && !/pool|spa/.test(o.kind) && !it.ceiling && o.elev < 0.05 && o.h > 0.25 && !['fence', 'fenceRail', 'hedge', 'ribbon', 'steppers', 'cage'].includes(it.shape)) { const sh = new THREE.Mesh(new THREE.PlaneGeometry(o.w * 1.18 + 0.12, o.d * 1.18 + 0.12), contactMat()); sh.rotation.x = -Math.PI / 2; sh.position.y = 0.006; sh.renderOrder = 1; sh.userData = { contact: true }; sh.raycast = () => {}; holder.add(sh); }
+      this.model.add(holder);
     }
     if (this.showDims) for (const w of P.walls) { const L = wallLen(w); if (L < 0.3) continue; this.model.add(lbl(fmtLen(L, { short: true }), (w.a.x + w.b.x) / 2, w.height + 0.15, (w.a.y + w.b.y) / 2, 'dim')); }
     for (const ms of P.measures) {
@@ -200,7 +211,7 @@ export class View3D {
     this.mode = m; this.needsBuild = true; this.syncCursor();
     if (m === 'walk') {
       this.controls.enabled = false; const t = this.controls.target; const c = this.modelCenter();
-      this.camera.position.set(c.x, 1.65, c.z); this.yaw = Math.atan2(-(t.x - this.camera.position.x), -(t.z - this.camera.position.z)) || 0; this.pitch = 0; this.camera.fov = 70;
+      this.camera.position.set(c.x, this.eyeH, c.z); this.yaw = Math.atan2(-(t.x - this.camera.position.x), -(t.z - this.camera.position.z)) || 0; this.pitch = 0; this.camera.fov = 70;
     } else { this.controls.enabled = true; this.camera.fov = 55; this.fitView(); }
     this.camera.updateProjectionMatrix();
   }
@@ -225,11 +236,16 @@ export class View3D {
       if (this.keys.has('a')) s -= 1; if (this.keys.has('d')) s += 1;
       if (this.keys.has('arrowleft')) this.yaw += dt * 1.5; if (this.keys.has('arrowright')) this.yaw -= dt * 1.5;
       const fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw);
-      this.camera.position.x += (fx * f + -fz * s) * sp; this.camera.position.z += (fz * f + fx * s) * sp; this.camera.position.y = 1.65;
-      this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+      if (f || s) { this.glide = null; this.walkTarget = null; this.tour = null; }
+      if (this.tour) { const T = this.tour; T.t = Math.min(1, T.t + dt / T.dur); this.tourPose(T.t); if (T.t >= 1) this.tour = null; }
+      else if (this.glide) { const G = this.glide; G.t = Math.min(1, G.t + dt / G.dur); const e = G.t * G.t * (3 - 2 * G.t); this.camera.position.x = G.fx + (G.tx - G.fx) * e; this.camera.position.z = G.fz + (G.tz - G.fz) * e; if (G.t >= 1) this.glide = null; }
+      else if (this.walkTarget) { const W = this.walkTarget; const p = this.camera.position; const dx = W.x - p.x, dz = W.z - p.z, L = Math.hypot(dx, dz); if (L < 0.08) this.walkTarget = null; else { const st = Math.min(L, 2.2 * dt); const bx = p.x, bz = p.z; this.moveWalk(dx / L * st, dz / L * st); if (Math.hypot(p.x - bx, p.z - bz) < st * 0.2 && ++W.stuck > 12) this.walkTarget = null; } }
+      else this.moveWalk((fx * f + -fz * s) * sp, (fz * f + fx * s) * sp);
+      this.camera.position.y = this.eyeH; if (this.tour) { this.onWalkTick?.(); this.onTick?.(dt); this.renderFrame(); this.labels.render(this.scene, this.camera); return; }
+      this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ'); this.onWalkTick?.();
     } else this.controls.update();
     this.onTick?.(dt);
-    this.renderer.render(this.scene, this.camera); this.labels.render(this.scene, this.camera);
+    this.renderFrame(); this.labels.render(this.scene, this.camera);
   }
 
   // ------------- picking / tools -------------
@@ -286,15 +302,16 @@ export class View3D {
   onUp(e: PointerEvent) {
     const pt = this.pointers.get(e.pointerId); this.pointers.delete(e.pointerId);
     if (this.drag) { const moved = this.drag.started; this.cancelDrag(); if (moved) return; }
-    if (!pt || this.mode === 'walk') return;
+    if (!pt) return;
     const moved = Math.hypot(e.clientX - pt.x0, e.clientY - pt.y0) > 6 || performance.now() - pt.t > 600; if (moved) return;
+    if (this.mode === 'walk') { const h = this.pick(e, [this.model])[0]; if (h && h.point.y < 0.3) { this.glide = null; this.tour = null; this.walkTarget = { x: h.point.x, z: h.point.z, stuck: 0 }; } return; }
     this.onTap(e);
   }
   onTap(e: PointerEvent) {
     const scanT = this.scanObj && store.p.scan?.visible ? [this.scanHolder] : [];
     if (this.tool === 'select') {
       const h = this.pick(e, [this.model]).find(h => h.object.userData?.kind);
-      store.select(h ? { kind: h.object.userData.kind, id: h.object.userData.id } : null); return;
+      store.select(h ? { kind: h.object.userData.kind, id: h.object.userData.id } : null); if (h && this.onWallTap && (h.object.userData.kind === 'wall' || h.object.userData.kind === 'room')) this.onWallTap(h.object.userData.kind, h.object.userData.id, h.object.userData.floor); return;
     }
     const targets = this.tool === 'measure' ? [this.model, ...scanT] : scanT;
     const h = this.pick(e, targets)[0]; let p = h?.point.clone();
@@ -318,6 +335,29 @@ export class View3D {
   addMark(p: THREE.Vector3) { const s = new THREE.Mesh(new THREE.SphereGeometry(0.04), new THREE.MeshBasicMaterial({ color: '#e03131', depthTest: false })); s.renderOrder = 11; s.position.copy(p); this.marks.add(s); }
   clearMarks() { disposeGroup(this.marks); this.marks.clear(); this.pendA = null; }
   setTool(t: Tool3D) { this.tool = t; this.clearMarks(); this.syncCursor(); }
+  /** Walk move with wall collision: a 0.25 m circle slides along solid walls; door openings are gaps. */
+  moveWalk(dx: number, dz: number) {
+    const p = this.camera.position; const n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.08));
+    for (let k = 0; k < n; k++) { let x = p.x + dx / n, z = p.z + dz / n;
+      for (let it = 0; it < 3; it++) for (const s of this.walkSegs) { const vx = s.bx - s.ax, vy = s.by - s.ay; const L2 = vx * vx + vy * vy || 1e-9; const t = Math.max(0, Math.min(1, ((x - s.ax) * vx + (z - s.ay) * vy) / L2)); const qx = s.ax + vx * t, qy = s.ay + vy * t; const d = Math.hypot(x - qx, z - qy); const min = s.r + 0.25;
+        if (d < min) { if (d > 1e-6) { x = qx + (x - qx) / d * min; z = qy + (z - qy) / d * min; } else { x = p.x; z = p.z; } } }
+      p.x = x; p.z = z; }
+  }
+  glideTo(x: number, z: number, dur = 0.9) { this.walkTarget = null; this.tour = null; const p = this.camera.position; this.glide = { fx: p.x, fz: p.z, tx: x, tz: z, t: 0, dur }; }
+  setYaw(y: number) { this.yaw = y; this.pitch = 0; }
+  tourPose(t: number) { const T = this.tour; if (!T) return; const c = T.curve; const L = c.getLength() || 1; const p = c.getPointAt(Math.min(1, t)); const q = c.getPointAt(Math.min(1, t + 1.2 / L)); this.camera.position.set(p.x, this.eyeH, p.z); if (q.distanceTo(p) > 0.05) { const want = Math.atan2(-(q.x - p.x), -(q.z - p.z)); let d = want - this.yaw; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; this.yaw += d * 0.12; } this.pitch = -0.04; this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ'); }
+  startTour(pts: { x: number; y: number }[], speed = 1.0) { if (pts.length < 2) return 0; const curve = new THREE.CatmullRomCurve3(pts.map(q => new THREE.Vector3(q.x, this.eyeH, q.y)), false, 'centripetal'); const dur = Math.max(8, Math.min(60, curve.getLength() / speed)); this.glide = null; this.walkTarget = null; this.tour = { curve, t: 0, dur }; this.camera.position.set(pts[0].x, this.eyeH, pts[0].y); this.yaw = Math.atan2(-(pts[1].x - pts[0].x), -(pts[1].y - pts[0].y)); return dur; }
+  /** Clean high-res PNG: rendered at 2x the output size and scaled down (supersampled), UI hidden. */
+  async snapshot(scale = 1.5): Promise<Blob> {
+    if (this.needsBuild) this.build(); const R = this.renderer; const size = R.getSize(new THREE.Vector2()); const pr = R.getPixelRatio();
+    const maxT = Math.min(4096, (R.capabilities as any).maxTextureSize || 4096); let ow = Math.round(size.x * scale), oh = Math.round(size.y * scale); const k0 = Math.min(1, 2560 / Math.max(ow, oh)); ow = Math.round(ow * k0); oh = Math.round(oh * k0);
+    const ss = Math.min(2, maxT / Math.max(ow, oh)); const W = Math.round(ow * ss), H = Math.round(oh * ss);
+    const hv = this.handles.visible, gv = this.grid.visible; this.handles.visible = false; if (!this.presenting) this.grid.visible = false; const em: [any, number][] = []; this.model.traverse((m: any) => { const mt = m.material; if (mt?.emissiveIntensity) { em.push([mt, mt.emissiveIntensity]); mt.emissiveIntensity = 0; } });
+    try { R.setPixelRatio(1); R.setSize(W, H, false); this.camera.aspect = W / H; this.camera.updateProjectionMatrix(); this.sizeHook?.(W, H); this.renderFrame();
+      const out = document.createElement('canvas'); out.width = ow; out.height = oh; const c = out.getContext('2d')!; c.imageSmoothingEnabled = true; (c as any).imageSmoothingQuality = 'high'; c.drawImage(R.domElement, 0, 0, ow, oh);
+      return await new Promise<Blob>((res, rej) => out.toBlob(b => b ? res(b) : rej(new Error('snapshot failed')), 'image/png'));
+    } finally { R.setPixelRatio(pr); R.setSize(size.x, size.y, false); this.camera.aspect = size.x / size.y; this.camera.updateProjectionMatrix(); this.sizeHook?.(size.x * pr, size.y * pr); this.handles.visible = hv; this.grid.visible = gv; for (const [m, v] of em) m.emissiveIntensity = v; this.resize(); }
+  }
   screenshot(): string { this.renderer.render(this.scene, this.camera); return this.renderer.domElement.toDataURL('image/png'); }
 }
 
@@ -346,3 +386,18 @@ function buildWall(P: Project, w: Wall, mat: THREE.Material, showHeaders = true)
   box(s, L + eb, 0, w.height);
   return g;
 }
+
+const CAP_MAT = new THREE.MeshStandardMaterial({ color: '#fbfaf7', roughness: 0.95 });
+let _contact: THREE.MeshBasicMaterial | null = null;
+/** Soft baked contact shadow (rounded-rect falloff) so furniture sits on the floor. */
+function contactMat() {
+  if (_contact) return _contact; const N = 64; const cv = document.createElement('canvas'); cv.width = cv.height = N; const c = cv.getContext('2d')!; const id = c.createImageData(N, N);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const u = Math.abs((x + 0.5) / N - 0.5) * 2, v = Math.abs((y + 0.5) / N - 0.5) * 2; const k = 0.72; const dx = Math.max(0, u - k) / (1 - k), dy = Math.max(0, v - k) / (1 - k); const a = Math.max(0, 1 - Math.hypot(dx, dy)); id.data[(y * N + x) * 4 + 3] = Math.round(255 * a * a * 0.55); }
+  c.putImageData(id, 0, 0); const t = new THREE.CanvasTexture(cv); _contact = new THREE.MeshBasicMaterial({ color: '#000000', map: t, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }); _contact.userData.keep = true; return _contact;
+}
+/** Solid wall pieces for walk collision (doors, sliders and openings are gaps; windows are solid). */
+export function walkSegments(P: Project) { const out: { ax: number; ay: number; bx: number; by: number; r: number }[] = [];
+  for (const w of P.walls) { if (w.hidden) continue; const L = wallLen(w); if (L < 0.05) continue; const d = wallDir(w); const gaps = wallOpenings(P, w).filter(o => o.kind !== 'window' && !o.hidden && o.sill < 0.3).map(o => [o.t - o.width / 2, o.t + o.width / 2]);
+    let s0 = 0; const push = (a: number, b: number) => { if (b - a > 0.02) out.push({ ax: w.a.x + d.x * a, ay: w.a.y + d.y * a, bx: w.a.x + d.x * b, by: w.a.y + d.y * b, r: w.thickness / 2 }); };
+    for (const [a, b] of gaps.sort((p, q) => p[0] - q[0])) { push(s0, a); s0 = Math.max(s0, b); } push(s0, L); }
+  return out; }

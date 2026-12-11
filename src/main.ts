@@ -20,6 +20,7 @@ import { CATALOG, CATEGORIES, OPENINGS, CAT_BY_KEY, PAINTS, FINISHES, MATS, HEAD
 import { netArea, isSurfaceObj, isSurfaceRoom, setLayer, netOf } from './layers';
 import { takeoff, money, money2, cfg, options, optionPrice, priceLists, savePriceList, priceBook, savePriceBook } from './takeoff';
 import { TEMPLATES } from './templates';
+import * as SC from './showcase';
 import { $, h, toast, modal, prompt, closeModal, fileBtn, deskWords } from './ui';
 
 type View = 'plan' | '3d' | 'walk' | 'photo';
@@ -29,6 +30,7 @@ let view: View = 'plan'; let split = false;
 // ---------- DOM ----------
 const app = $('#app');
 let presenter: import('./present').Presenter | null = null;
+const scx: SC.Ctx = { v3: null as any, presenter: () => presenter, ensurePresent: async () => { if (!presenter?.on) await togglePresent(true); return presenter!; }, base: () => fileBase(), redraw: () => plan.redraw() };
 const plan = new PlanView($('#plan') as HTMLCanvasElement, {
   askDistance: async (m) => { const s = await prompt('Set real length', `You marked ${fmtLen(m)} on the image. What is the real length?`, '', 'Examples: 12\' 6"  ·  12 6  ·  150"  ·  3.5m'); if (s == null) return null; const v = parseLen(s); if (!v) { toast('Could not read that length'); return null; } return v; },
   onDraftChange: () => { updateHint(); updateDraftBar(); },
@@ -39,6 +41,8 @@ const v3 = new View3D($('#v3d'), {
   askDistance: async (m) => { const s = await prompt('Real distance', `Those two points are ${fmtLen(m)} apart in the scan. Real distance?`, ''); if (s == null) return null; return parseLen(s); },
   toast, onScanUnderlay: (u) => { underlay = u; plan.scanUnderlay = u; plan.redraw(); },
 });
+scx.v3 = v3; v3.onWallTap = (kind, id) => { if (view === '3d' && !store.readOnly) SC.paintBar(scx, kind, id); };
+store.on(w => { if (w === 'select' && !store.sel) document.getElementById('paintbar')?.remove(); });
 const photo = new PhotoView($('#photo') as HTMLCanvasElement);
 photo.onChange = () => renderDock();
 
@@ -50,6 +54,7 @@ function setView(v: View) {
   const show3d = v === '3d' || v === 'walk' || (split && v === 'plan');
   plan.setVisible(v === 'plan' || (split && v === '3d')); v3.setActive(show3d);
   if (v === 'walk') v3.setMode('walk'); else if (v3.mode === 'walk') v3.setMode('orbit');
+  scx.v3 = v3; document.getElementById('paintbar')?.remove(); if (v === 'walk') { if (v3.needsBuild) v3.build(); SC.walkUI(scx, true); } else SC.walkUI(scx, false);
   if (show3d) requestAnimationFrame(() => { v3.resize(); if (fitDirty) { v3.fitView(); fitDirty = false; } });
   if (v === 'photo') { photo.resize(); if (store.p.photos.length && !photo.design) photo.open(store.p.photos[store.p.photos.length - 1]); }
   renderPhotoEmpty();
@@ -87,13 +92,16 @@ function renderDock() {
     { id: 'reset', icon: '🎯', label: 'Reset view', act: () => v3.fitView() },
     { id: 'cut', icon: '✂️', label: 'Low walls', on: v3.lowWalls, act: () => { v3.lowWalls = !v3.lowWalls; store.emit('change'); renderDock(); } },
     { id: 'ar', icon: '📱', label: 'AR in yard', act: () => arMenu() },
-    { id: 'present', icon: '✨', label: 'Present', on: !!presenter?.on, act: () => togglePresent() },
+    { id: 'present', icon: '✨', label: 'Realistic', on: !!presenter?.on, act: () => togglePresent() },
+    { id: 'dollhouse', icon: '🏡', label: 'Dollhouse', on: v3.dollhouse, act: async () => { scx.v3 = v3; await SC.dollhouse(scx, !v3.dollhouse); renderDock(); } },
     { id: 'ceil', icon: '🏠', label: 'Ceilings', on: v3.showCeilings, act: () => { v3.showCeilings = !v3.showCeilings; store.emit('change'); renderDock(); } },
     { id: 'video', icon: '🎬', label: 'Video', on: false, act: () => void videoMenu() },
     { id: 'roof', icon: '🛖', label: 'Roof', on: v3.showRoof, act: () => { v3.showRoof = !v3.showRoof; store.emit('change'); renderDock(); if (v3.showRoof && !(store.p as any).roof) toast('Automatic roof from the walls. Menu → Roof to pick hip/gable and pitch.', 4000); } },
   ];
   else if (view === 'walk') btns = [
-    { id: 'eye', icon: '🚶', label: 'Start in a room', act: () => { const r = store.p.rooms.find(r => !r.outdoor) || store.p.rooms[0]; if (r) { const c = centroid(roomOutline(r)); v3.camera.position.set(c.x, 1.65, c.y); } } },
+    { id: 'eye', icon: '🚶', label: 'Start in a room', act: () => { const r = store.p.rooms.find(r => !r.outdoor) || store.p.rooms[0]; if (r) { const c = centroid(roomOutline(r)); v3.glideTo(c.x, c.y); } } },
+    { id: 'tour', icon: '🎥', label: 'Interior tour', act: () => { const pts = SC.tourPoints(store.p); if (pts.length < 2) toast('Add doors between rooms for a tour'); else v3.startTour(pts); } },
+    { id: 'tourvid', icon: '🎞️', label: 'Tour video', act: () => { scx.v3 = v3; void SC.tourClip(scx); } },
     { id: 'orbit', icon: '🔄', label: 'Back to 3D', act: () => setView('3d') },
   ];
   else btns = [
@@ -132,12 +140,14 @@ function aerialPanel() {
 /** Customer view: real sky, shadows, textures, pool water, day → night. */
 async function togglePresent(force?: boolean) {
   const want = force ?? !presenter?.on; document.getElementById('presbar')?.remove();
-  if (!want) { presenter?.disable(); v3.presenting = false; setViewSkin(null); tierPick = -1; v3.needsBuild = true; plan.redraw(); renderDock(); return; }
+  if (!want) { presenter?.disable(); v3.dollhouse = false; v3.presenting = false; setViewSkin(null); tierPick = -1; v3.needsBuild = true; plan.redraw(); renderDock(); return; }
   if (!presenter) { const { Presenter } = await import('./present'); presenter = new Presenter(v3); }
   v3.presenting = true; v3.needsBuild = true; await presenter.enable(); renderDock();
   const sl = h('input', { type: 'range', min: '0', max: '100', value: String(Math.round(presenter.time * 100)), 'aria-label': 'Time of day' }) as HTMLInputElement;
   sl.addEventListener('input', () => presenter!.setTime(+sl.value / 100));
-  $('#stage').append(h('div', { id: 'presbar' }, h('span', {}, '☀️'), sl, h('span', {}, '🌙'), tierChips(store.p), h('button', { class: 'btn', 'aria-label': 'Close presentation', onclick: () => togglePresent(false) }, '✕')));
+  scx.v3 = v3; const st: any = (store.p as any).style; if (st?.mood) presenter.setMood(st.mood);
+  const acts = h('div', { class: 'pchips pacts' }, ...([['🎨', 'Style', () => SC.stylePicker(scx)], ['🏡', 'Dollhouse', async () => { await SC.dollhouse(scx, !v3.dollhouse); renderDock(); }], ['🎬', 'Reveal clip', () => SC.revealClip(scx)], ['📸', 'Snapshot', () => SC.snapshot(scx)], ['🔖', 'Views', () => SC.viewsMenu(scx)]] as [string, string, () => any][]).map(([i, l, f]) => h('button', { class: 'chip', 'aria-label': l, title: l, onclick: f }, i + ' ' + l)));
+  $('#stage').append(h('div', { id: 'presbar' }, h('div', { class: 'prow' }, SC.moodChips(scx, presenter.mood, m => { sl.value = String(Math.round(({ day: 0.12, golden: 0.5, evening: 0.86 } as any)[m] * 100)); }), h('span', {}, '☀️'), sl, h('span', {}, '🌙'), h('button', { class: 'btn', 'aria-label': 'Close presentation', onclick: () => togglePresent(false) }, '✕')), h('div', { class: 'prow' }, acts, tierChips(store.p))));
   const pb = $('#presbar'); const fit = () => document.documentElement.style.setProperty('--presh', (pb.offsetHeight + 24) + 'px'); fit(); setTimeout(fit, 300); // keep the selection bar above the slider panel
 }
 /** Augmented reality: real size (walk around it in the yard) or tabletop size. */
@@ -538,7 +548,7 @@ async function shareMenu() {
 }
 const fileBase = () => (store.p.name || 'primus3d').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || 'primus3d';
 async function doExportPNG() { toast('Making image…'); const b = await exportPNG(underlay, true); shareOrDownload(b, fileBase() + '-plan.png'); }
-async function doShot() { const was = view; if (view !== '3d' && view !== 'walk') { setView('3d'); await new Promise(r => setTimeout(r, 400)); } const url = v3.screenshot(); const b = await (await fetch(url)).blob(); shareOrDownload(b, fileBase() + '-3d.png'); if (was !== view && was === 'plan') setView('plan'); }
+async function doShot() { const was = view; if (view !== '3d' && view !== 'walk') { setView('3d'); await new Promise(r => setTimeout(r, 400)); } const b = await v3.snapshot(1.5); shareOrDownload(b, fileBase() + '-3d.png'); if (was !== view && was === 'plan') setView('plan'); }
 async function doExportPDF() {
   if (getContract().on && !getBiz().license) toast('⚠️ Your License # is blank — Florida requires it on every proposal. Add it in Menu → Business info.', 6000);
   else toast(takeoff().total ? 'Building proposal PDF…' : 'Building proposal PDF… No unit prices are set yet, so it says “price on request” (tap $ Set prices to add them).', takeoff().total ? 4000 : 7000); const was = view;
@@ -573,6 +583,14 @@ function catAll(): CatEntry[] {
 }
 let thumbsMod: typeof import('./thumbs') | null = null;
 /** The catalog: search, Indoor / Outdoor, category chips, cards with 3D thumbnails. Tap / click places; on a computer you can also drag a card onto the plan. */
+/** Quick-inspect before adding: big 3D thumbnail, size, category. */
+async function previewItem(x: any) {
+  const it = CAT_BY_KEY[x.key]; const op = OPENINGS.find(o => o.key === x.key); let url = '';
+  try { const T = await import('./thumbs'); url = T.draw(x.key); } catch { /* icon only */ }
+  const sz = it ? `${fmtLen(it.w, { short: true })} W × ${fmtLen(it.d, { short: true })} D × ${fmtLen(it.h, { short: true })} H` : op ? `${fmtLen(op.width, { short: true })} × ${fmtLen(op.height, { short: true })}` : x.size;
+  const body = h('div', { class: 'peekbody' }, url ? h('img', { src: url, alt: x.name, class: 'peekimg' }) : h('div', { class: 'peekimg ci' }, x.icon), h('div', {}, h('b', {}, x.name), h('p', { class: 'muted' }, (it?.cat || op?.kind || '') + (it ? ' · ' + groupOf(it.cat) : '')), h('p', {}, sz), h('p', { class: 'muted' }, 'Size can be changed after adding (drag the handles or type it).')));
+  const r = await modal('Preview', body, [{ label: 'Back', value: null }, { label: '＋ Add', primary: true, value: 'add' }]); if (r === 'add') pickItem(x.key, x.op);
+}
 function catalogBody(cat: string, docked: boolean) {
   const rec0 = getList(RECENT_KEY);
   let q = ''; let group: string = cat ? groupOf(cat) : rec0.length ? 'Recent' : 'Indoor'; let curCat = cat;
@@ -599,6 +617,7 @@ function catalogBody(cat: string, docked: boolean) {
       const isFav = fav.includes(x.key);
       const img = h('img', { class: 'th', alt: '', draggable: 'false' }) as HTMLImageElement;
       const card = h('div', { class: 'card' }, h('button', { class: 'cardb', title: x.name, 'data-key': x.key, onclick: () => { pickItem(x.key, x.op); } }, h('span', { class: 'thw' }, h('span', { class: 'ci' }, x.icon), img), h('span', { class: 'cn' }, x.name), h('span', { class: 'cd' }, x.size)),
+        h('button', { class: 'peek', 'aria-label': 'Preview ' + x.name, title: 'Preview', onclick: () => previewItem(x) }, 'ⓘ'),
         h('button', { class: 'fav', 'aria-label': (isFav ? 'Unsave ' : 'Save ') + x.name, onclick: () => { const f = getList(FAV_KEY); localStorage.setItem(FAV_KEY, JSON.stringify(isFav ? f.filter(k => k !== x.key) : [x.key, ...f])); draw(); } }, isFav ? '★' : '☆'));
       if (document.body.classList.contains('desk')) { card.draggable = true; card.addEventListener('dragstart', e => { e.dataTransfer!.setData('application/x-primus', x.key); e.dataTransfer!.setData('text/plain', x.name); e.dataTransfer!.effectAllowed = 'copy'; }); }
       grid.append(card);
@@ -1323,7 +1342,11 @@ async function startViewer(code: string) {
   const p: any = await decodeProject(code); store.load(migrate(p)); store.readOnly = true; document.body.classList.add('viewer');
   useLinkBiz(p.biz); const B = getBiz(); ($('#pname') as HTMLElement).textContent = `${p.name || 'Design'} — ${B.name || 'Primus'}`;
   const bar = h('div', { id: 'viewerbar' }, tierChips(p), h('button', { class: 'btn primary', onclick: () => approveModal(p, B) }, '✅ See price & approve'));
-  $('#stage').append(bar); fitDirty = true; setView('3d'); renderTotals();
+  scx.v3 = v3; const modes = h('div', { class: 'pchips' }, h('button', { class: 'chip', onclick: () => { setView('3d'); void SC.dollhouse(scx, true); } }, '🏡 Dollhouse'), h('button', { class: 'chip', onclick: () => setView('walk') }, '🚶 Walk'), h('button', { class: 'chip', onclick: () => setView('3d') }, '🔄 3D'));
+  bar.prepend(modes); $('#stage').append(bar); fitDirty = true; setView('3d'); renderTotals();
+  const q = new URLSearchParams(location.hash.slice(1).split('&').slice(1).join('&')); const m = q.get('m'), t = q.get('t') as any;
+  if (m === 'dollhouse') { await SC.dollhouse(scx, true); } else if (m === 'walk' || m === 'tour') { setView('walk'); if (m === 'tour') setTimeout(() => { const pts = SC.tourPoints(store.p); if (pts.length > 1) v3.startTour(pts); }, 600); }
+  if (t && ['day', 'golden', 'evening'].includes(t)) { await scx.ensurePresent(); presenter!.setMood(t); }
 }
 let tierPick = -1;
 /** Good / Better / Best chips: tap one to see the design in its materials (3D and plan), with its price. */
@@ -1375,10 +1398,11 @@ async function roofMenu() {
 // ---------- flythrough video (MP4) ----------
 async function recordVideo(o: { seconds: number; fps: number; w: number; h: number }, force?: 'recorder') { if (view !== '3d') { setView('3d'); await new Promise(r => setTimeout(r, 600)); } const V = await import('./video'); return V.recordFlythrough(v3, o, force); }
 async function videoMenu() {
-  let secs = 12, res = 720; const chips = (opts: [number, string][], cur: number, set: (v: number) => void) => { const row = h('div', { class: 'row wrap' }); const draw = (v: number) => { row.innerHTML = ''; for (const [k, l] of opts) row.append(h('button', { class: 'chip' + (k === v ? ' on' : ''), onclick: () => { set(k); draw(k); } }, l)); }; draw(cur); return row; };
+  let secs = 12, res = 720, kind = 0; const chips = (opts: [number, string][], cur: number, set: (v: number) => void) => { const row = h('div', { class: 'row wrap' }); const draw = (v: number) => { row.innerHTML = ''; for (const [k, l] of opts) row.append(h('button', { class: 'chip' + (k === v ? ' on' : ''), onclick: () => { set(k); draw(k); } }, l)); }; draw(cur); return row; };
   const body = h('div', {}, h('p', { class: 'muted' }, 'A smooth fly-around of the 3D model as an MP4 you can text or post. Turn on Present first for sky, grass and the roof.'),
-    sec('Length'), chips([[8, '8 s'], [12, '12 s'], [20, '20 s']], secs, v => { secs = v; }), sec('Size'), chips([[720, '720p'], [1080, '1080p']], res, v => { res = v; }));
+    sec('Kind'), chips([[0, '🔄 Fly-around'], [1, '🏡 Blueprint reveal'], [2, '🚶 Interior tour']], kind, v => { kind = v; }), sec('Length'), chips([[8, '8 s'], [12, '12 s'], [20, '20 s']], secs, v => { secs = v; }), sec('Size'), chips([[720, '720p'], [1080, '1080p']], res, v => { res = v; }));
   const r = await modal('🎬 Flythrough video', body, [{ label: 'Cancel', value: null }, { label: 'Make video', primary: true, value: 'ok' }]); if (r !== 'ok') return;
+  if (kind === 1) { scx.v3 = v3; await SC.revealClip(scx, 6); return; } if (kind === 2) { setView('walk'); scx.v3 = v3; await SC.tourClip(scx); return; }
   const w = res === 1080 ? 1920 : 1280, hh = res === 1080 ? 1080 : 720; toast('Making the video… keep this screen open', 60000);
   try { let last = 0; const out = await recordVideo({ seconds: secs, fps: 30, w, h: hh, onProgress: f => { const p = Math.round(f * 10) * 10; if (p !== last) { last = p; toast(`Making the video… ${p}%`, 60000); } } } as any);
     toast(out.ext === 'mp4' ? 'Video ready (MP4)' : 'Video ready (WebM — this browser cannot make MP4)'); await shareOrDownload(out.blob, fileBase() + '-flythrough.' + out.ext);
@@ -1444,7 +1468,7 @@ function displayMenu() {
 function afterLoad() { fitDirty = true; review = null; renderReviewBar(); setUnits(store.p.units); v3.scanKey = ''; underlay = null; plan.scanUnderlay = null; photo.open(store.p.photos[store.p.photos.length - 1] || null); setView('plan'); setTimeout(() => { plan.fit(); v3.fitView(); }, 60); renderTotals(); renderTop(); }
 async function boot() {
   applyDisplay();
-  if (location.hash.startsWith('#v=')) { try { await startViewer(location.hash.slice(3)); return; } catch (e) { console.error(e); toast('This link is damaged or incomplete.', 6000); } }
+  if (location.hash.startsWith('#v=')) { try { await startViewer(location.hash.slice(3).split('&')[0]); return; } catch (e) { console.error(e); toast('This link is damaged or incomplete.', 6000); } }
   requestPersist();
   { const c: any = (navigator as any).connection; if (!localStorage.getItem('p3d-ocr-warm') && c && !c.saveData && (c.type === 'wifi' || c.type === 'ethernet')) setTimeout(() => warmOcr().then(ok => ok && localStorage.setItem('p3d-ocr-warm', '1')), 20000); }
   try { const id = await lastProjectId(); const p = id ? await loadProject(id) : null; if (p) store.load(p); } catch (e) { console.warn(e); }
@@ -1471,7 +1495,7 @@ async function installApp() { if (!installEvt) { modal('Install Primus 3D', h('d
 installBtn.addEventListener('click', installApp);
 (window as any).__installApp = installApp;
 
-(window as any).__p3d = { layers: { netOf, setLayer, netArea }, catalog: { CATALOG, OPENINGS, MATS, HEADERS, groupOf }, openCatalog, addAllHeaders, setViewSkin, tierChips,
+(window as any).__p3d = { sc: SC, scx: () => { scx.v3 = v3; return scx; }, presenter: () => presenter, togglePresent, layers: { netOf, setLayer, netArea }, catalog: { CATALOG, OPENINGS, MATS, HEADERS, groupOf }, openCatalog, addAllHeaders, setViewSkin, tierChips,
   catCheck: async () => { const m = await import('./thumbs'); const bad: string[] = []; let meshes = 0; for (const k of [...OPENINGS.map(o => o.key), ...CATALOG.map(c => c.key)]) { try { const g = m.modelFor(k); if (!g) { bad.push(k + ':none'); continue; } let n = 0; g.traverse((x: any) => { if (x.isMesh) n++; }); meshes += n; const T = await import('three'); const b = new T.Box3().setFromObject(g); const sz = b.getSize(new T.Vector3()); if (!n || b.isEmpty() || !(sz.x > 0 && sz.y >= 0 && sz.z > 0) || ![sz.x, sz.y, sz.z].every(Number.isFinite)) bad.push(k + ':empty'); } catch (e: any) { bad.push(k + ':' + e.message); } } return { n: OPENINGS.length + CATALOG.length, meshes, bad }; },
   proposalPdf: async () => { const b = await exportPDF(null, true); const u8 = new Uint8Array(await b.arrayBuffer()); let s = ''; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode(...u8.subarray(i, i + 8192)); return btoa(s); }, contractMenu, priceBookMenu, cageMenu, videoMenu, recordVideo: async (o: any, force?: any) => { const r = await recordVideo(o, force); const u8 = new Uint8Array(await r.blob.arrayBuffer()); let s = ''; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode(...u8.subarray(i, i + 8192)); return { ext: r.ext, how: r.how, size: u8.length, b64: btoa(s) }; }, sizeDialog, parseSize3, roofMenu,
   review: () => review, warmOcr, upload: uploadFiles, poolPreset, setbackIssues, store, plan, v3, photo, addRect, setView, takeoff, setbacks, shareUrl, permit: async () => shareOrDownload(await exportPermitPDF(), fileBase() + '-permit.pdf') };

@@ -1,0 +1,105 @@
+/** Presentation extras, grouped so one tap does the job: light moods, styles, blueprint dollhouse + reveal clip, snapshot,
+ *  saved views, the paint-roller swatch picker, and the walk-mode minimap / room chips / interior tour. */
+import * as THREE from 'three';
+import { store, roomOutline, polyCentroid, pointInPoly, polyArea, wallDir, wallOpenings, Project, FLOORS } from './model';
+import { h, toast, modal } from './ui';
+import { STYLES, applyStyle } from './styles';
+import { revealPose, clipPose, resetReveal } from './dollhouse';
+import { PAINTS } from './catalog';
+import type { View3D } from './view3d';
+import type { Presenter, Mood } from './present';
+import { shareOrDownload } from './export';
+
+export interface Ctx { v3: View3D; presenter: () => Presenter | null; ensurePresent: () => Promise<Presenter>; base: () => string; redraw: () => void }
+const chip = (label: string, on: boolean, fn: () => void, title = '') => h('button', { class: 'chip' + (on ? ' on' : ''), title: title || label, 'aria-label': title || label, onclick: fn }, label);
+
+export function moodChips(ctx: Ctx, cur: Mood, onPick: (m: Mood) => void) {
+  const wrap = h('div', { class: 'pchips', id: 'moods' }); const draw = (m: Mood) => { wrap.innerHTML = ''; for (const [k, l] of [['day', '☀️ Day'], ['golden', '🌅 Golden'], ['evening', '🌙 Evening']] as [Mood, string][]) wrap.append(chip(l, k === m, () => { ctx.presenter()?.setMood(k); onPick(k); draw(k); })); };
+  draw(cur); return wrap;
+}
+// ---------- dollhouse ----------
+let anim = 0;
+export async function dollhouse(ctx: Ctx, on = true, animate = true) {
+  const pr = await ctx.ensurePresent(); pr.setDollhouse(on); const v = ctx.v3; if (!on) { v.fitView(); return; }
+  v.build(); if (!animate) { revealPose(v, 1); return; }
+  return new Promise<void>(res => { cancelAnimationFrame(anim); const t0 = performance.now(); const step = () => { const t = Math.min(1, (performance.now() - t0) / 2600); revealPose(v, t); if (t < 1) anim = requestAnimationFrame(step); else { resetReveal(v); res(); } }; anim = requestAnimationFrame(step); });
+}
+export async function revealClip(ctx: Ctx, seconds = 6) {
+  const pr = await ctx.ensurePresent(); if (!ctx.v3.dollhouse) pr.setDollhouse(true); ctx.v3.build(); const V = await import('./video');
+  toast('Making the reveal clip… keep this screen open', 60000);
+  try { const out = await V.recordFlythrough(ctx.v3, { seconds, fps: 30, w: 1280, h: 720, onProgress: f => toast(`Making the reveal clip… ${Math.round(f * 100)}%`, 60000) }, undefined, t => clipPose(ctx.v3, t)); resetReveal(ctx.v3); toast('Clip ready'); await shareOrDownload(out.blob, ctx.base() + '-reveal.' + out.ext); return out; }
+  catch (e: any) { resetReveal(ctx.v3); toast('Could not make the clip: ' + (e?.message || e)); return null; }
+}
+// ---------- snapshot ----------
+export async function snapshot(ctx: Ctx, save = true) { const b = await ctx.v3.snapshot(1.5); if (save) await shareOrDownload(b, ctx.base() + '-snapshot.png'); return b; }
+// ---------- styles ----------
+export async function stylePicker(ctx: Ctx) {
+  const cur = (store.p as any).style?.key; const body = h('div', { class: 'stylegrid' });
+  for (const S of STYLES) body.append(h('button', { class: 'stylecard' + (S.key === cur ? ' on' : ''), onclick: () => { pickStyle(ctx, S.key); (document.querySelector('#modal') as any)?._close?.(null); } },
+    h('div', { class: 'sw' }, ...S.swatch.map(c => h('i', { style: `background:${c}` }))), h('b', {}, S.name)));
+  await modal('🎨 Style', h('div', {}, h('p', { class: 'muted' }, 'One tap restyles walls, floors, cabinets, furniture accents, roof and light. Undo works, and you can still change any single finish after.'), body), [{ label: 'Close', value: null }]);
+}
+export function pickStyle(ctx: Ctx, key: string) { store.mutate(p => applyStyle(p, key)); const pr = ctx.presenter(); const m = (store.p as any).style?.mood; if (pr?.on && m) pr.setMood(m); const S = STYLES.find(s => s.key === key); toast(`${S?.name} style applied · Undo to go back`); }
+// ---------- saved views ----------
+type SavedView = { name: string; p: number[]; t: number[]; dh?: boolean };
+export async function viewsMenu(ctx: Ctx) {
+  const v = ctx.v3; const P: any = store.p; const list: SavedView[] = P.views || [];
+  const go = async (sv: SavedView) => { if (!!sv.dh !== v.dollhouse) await dollhouse(ctx, !!sv.dh, false); v.camera.position.fromArray(sv.p); v.controls.target.fromArray(sv.t); v.controls.update(); (document.querySelector('#modal') as any)?._close?.(null); };
+  const rooms = P.rooms.filter((r: any) => !r.outdoor && r.pts.length >= 3).sort((a: any, b: any) => polyArea(roomOutline(b)) - polyArea(roomOutline(a)));
+  const quick: [string, () => void][] = [['🏡 Dollhouse', () => { void dollhouse(ctx, true, true); (document.querySelector('#modal') as any)?._close?.(null); }]];
+  for (const want of [/living|family|great/i, /kitchen/i, /master|primary|bed/i]) { const r = rooms.find((r: any) => want.test(r.name)); if (r) quick.push([r.name, () => { const c = polyCentroid(roomOutline(r)); const a = new THREE.Vector3(c.x, 1.1, c.y); v.controls.target.copy(a); v.camera.position.set(c.x + 2.2, 2.6, c.y + 3.2); v.controls.update(); (document.querySelector('#modal') as any)?._close?.(null); }]); }
+  const body = h('div', {}, h('div', { class: 'row wrap' }, ...quick.map(([l, f]) => chip(l, false, f))),
+    list.length ? h('div', { class: 'row wrap', style: 'margin-top:10px' }, ...list.map(sv => chip('🔖 ' + sv.name, false, () => void go(sv)))) : h('p', { class: 'muted' }, 'Save the camera angles you like and jump back to them for snapshots.'));
+  const r = await modal('🔖 Views', body, [{ label: 'Close', value: null }, ...(list.length ? [{ label: 'Clear saved', danger: true, value: 'clr' }] : []), { label: '＋ Save this view', primary: true, value: 'save' }]);
+  if (r === 'clr') store.mutate(p => { (p as any).views = []; });
+  if (r === 'save') { const name = `View ${list.length + 1}`; store.mutate(p => { const q: any = p; q.views = [...(q.views || []), { name, p: v.camera.position.toArray().map(n => +n.toFixed(3)), t: v.controls.target.toArray().map(n => +n.toFixed(3)), dh: v.dollhouse }].slice(-8); }); toast(`Saved “${name}”`); }
+}
+// ---------- paint roller ----------
+const WALL_SW = ['#fbfaf7', '#f6f2ea', '#ece6dc', '#e3dcd2', '#d9d4c7', '#cfe3dc', '#c9d6e3', '#b9c4b0', '#8a8f94', '#3a3a3c'];
+export function paintBar(ctx: Ctx, kind: string, id: string) {
+  document.getElementById('paintbar')?.remove(); if (store.readOnly) return; const P = store.p;
+  const bar = h('div', { id: 'paintbar' }); const close = h('button', { class: 'btn', 'aria-label': 'Close', onclick: () => bar.remove() }, '✕');
+  if (kind === 'wall') { let all = false; const sc = h('div', { class: 'pchips' }, chip('This wall', true, () => { all = false; sc.querySelectorAll('.chip').forEach((c, i) => c.classList.toggle('on', i === 0)); }), chip('All walls', false, () => { all = true; sc.querySelectorAll('.chip').forEach((c, i) => c.classList.toggle('on', i === 1)); }));
+    const set = (col: string) => store.mutate(p => { for (const w of p.walls) if (all || w.id === id) w.color = col; });
+    const cols = [...WALL_SW, ...(PAINTS || []).slice(0, 0).map((p: any) => p.color)]; const custom = h('input', { type: 'color', 'aria-label': 'Custom color', value: P.walls.find(w => w.id === id)?.color || '#f4f1ea' }) as HTMLInputElement; custom.addEventListener('input', () => set(custom.value));
+    bar.append(h('span', { class: 'pt' }, '🖌️ Wall'), sc, h('div', { class: 'sws' }, ...cols.map(c => h('button', { class: 'swb', style: `background:${c}`, 'aria-label': 'Paint ' + c, onclick: () => set(c) })), custom), close);
+  } else { const r = P.rooms.find(q => q.id === id); if (!r) return; const keys = Object.keys(FLOORS).filter(k => r.outdoor ? !['carpet', 'lvp', 'wood', 'darkwood', 'marble', 'graytile'].includes(k) : ['tile', 'wood', 'lvp', 'darkwood', 'marble', 'graytile', 'carpet', 'concrete'].includes(k));
+    bar.append(h('span', { class: 'pt' }, '🧱 ' + r.name), h('div', { class: 'sws' }, ...keys.map(k => h('button', { class: 'swb' + (r.floor === k ? ' on' : ''), style: `background:${FLOORS[k].color}`, title: FLOORS[k].label, 'aria-label': FLOORS[k].label, onclick: () => { store.mutate(p => { const x = p.rooms.find(q => q.id === id); if (x) x.floor = k; }); toast(FLOORS[k].label + ' · takeoff updated'); } }))), close); }
+  document.querySelector('#stage')!.append(bar);
+}
+// ---------- walk: minimap, room chips, interior tour ----------
+export function indoorRooms(P: Project) { return P.rooms.filter(r => !r.outdoor && !r.hidden && r.pts.length >= 3).map(r => { const ol = roomOutline(r); let c = polyCentroid(ol); if (!pointInPoly(c, ol)) { let best = ol[0], bd = -1; for (let i = 0; i < ol.length; i++) { const q = { x: (ol[i].x + ol[(i + 2) % ol.length].x) / 2, y: (ol[i].y + ol[(i + 2) % ol.length].y) / 2 }; if (pointInPoly(q, ol)) { best = q; bd = 1; break; } } if (bd > 0) c = best; } return { r, ol, c }; }); }
+/** Room-to-room route through the doors (depth-first), as plan points. */
+export function tourPoints(P: Project) {
+  const R = indoorRooms(P); if (!R.length) return []; const at = (q: { x: number; y: number }) => R.findIndex(x => pointInPoly(q, x.ol));
+  const edges: { a: number; b: number; pa: any; pb: any; c: any }[] = []; let entry: any = null;
+  for (const w of P.walls) { const d = wallDir(w); const n = { x: -d.y, y: d.x }; for (const o of wallOpenings(P, w)) { if (o.kind === 'window' || o.sill > 0.3) continue; const c = { x: w.a.x + d.x * o.t, y: w.a.y + d.y * o.t }; const pa = { x: c.x + n.x * 0.7, y: c.y + n.y * 0.7 }, pb = { x: c.x - n.x * 0.7, y: c.y - n.y * 0.7 }; const a = at(pa), b = at(pb);
+    if (a >= 0 && b >= 0 && a !== b) edges.push({ a, b, pa, pb, c }); else if ((a >= 0) !== (b >= 0) && !entry) entry = a >= 0 ? { room: a, out: pb, c, inn: pa } : { room: b, out: pa, c, inn: pb }; } }
+  const start = entry ? entry.room : R.reduce((bi, x, i) => polyArea(x.ol) > polyArea(R[bi].ol) ? i : bi, 0);
+  const pts: { x: number; y: number }[] = entry ? [entry.out, entry.c, entry.inn, R[start].c] : [R[start].c]; const seen = new Set([start]);
+  const dfs = (i: number) => { for (const e of edges) { const j = e.a === i ? e.b : e.b === i ? e.a : -1; if (j < 0 || seen.has(j)) continue; seen.add(j); const [p1, p2] = e.a === i ? [e.pa, e.pb] : [e.pb, e.pa]; pts.push(p1, e.c, p2, R[j].c); dfs(j); if (pts.length < 60) pts.push(p2, e.c, p1, R[i].c); } };
+  dfs(start); while (pts.length > 2 && seen.size > 1 && Math.hypot(pts[pts.length - 1].x - R[start].c.x, pts[pts.length - 1].y - R[start].c.y) < 0.01) { // drop the final walk back to the start
+    let k = pts.length - 1; while (k > 0 && !(pts[k].x === R[start].c.x && pts[k].y === R[start].c.y && k < pts.length - 1)) k--; break; }
+  const out: { x: number; y: number }[] = []; for (const q of pts) if (!out.length || Math.hypot(q.x - out[out.length - 1].x, q.y - out[out.length - 1].y) > 0.3) out.push(q); return out;
+}
+export function walkUI(ctx: Ctx, on: boolean) {
+  document.getElementById('minimap')?.remove(); document.getElementById('roomchips')?.remove(); ctx.v3.onWalkTick = null; if (!on) return;
+  const v = ctx.v3; const P = store.p; const R = indoorRooms(P); const stage = document.querySelector('#stage')!;
+  const cv = h('canvas', { id: 'minimap', width: '320', height: '320', 'aria-label': 'Mini map: tap to go there' }) as HTMLCanvasElement; stage.append(cv);
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (const w of P.walls) for (const q of [w.a, w.b]) { x0 = Math.min(x0, q.x); y0 = Math.min(y0, q.y); x1 = Math.max(x1, q.x); y1 = Math.max(y1, q.y); } if (x0 > x1) { x0 = y0 = -5; x1 = y1 = 5; }
+  const pad = 1; const sc = 300 / Math.max(x1 - x0 + 2 * pad, y1 - y0 + 2 * pad); const ox = 160 - ((x0 + x1) / 2) * sc, oy = 160 - ((y0 + y1) / 2) * sc; const T = (x: number, y: number) => [ox + x * sc, oy + y * sc];
+  const bg = document.createElement('canvas'); bg.width = bg.height = 320; const b = bg.getContext('2d')!; b.fillStyle = '#fbfaf6'; b.fillRect(0, 0, 320, 320);
+  for (const x of R) { b.beginPath(); x.ol.forEach((q, i) => { const [X, Y] = T(q.x, q.y); i ? b.lineTo(X, Y) : b.moveTo(X, Y); }); b.closePath(); b.fillStyle = '#ece6da'; b.fill(); }
+  b.strokeStyle = '#3d3a35'; b.lineCap = 'round'; for (const s of v.walkSegs) { b.lineWidth = Math.max(2, s.r * 2 * sc); b.beginPath(); const [ax, ay] = T(s.ax, s.ay), [bx, by] = T(s.bx, s.by); b.moveTo(ax, ay); b.lineTo(bx, by); b.stroke(); }
+  const c = cv.getContext('2d')!; v.onWalkTick = () => { c.drawImage(bg, 0, 0); const p = v.camera.position; const [X, Y] = T(p.x, p.z); const yaw = v.getYaw(); const a = Math.atan2(-Math.cos(yaw), -Math.sin(yaw)); c.fillStyle = 'rgba(249,115,22,0.28)'; c.beginPath(); c.moveTo(X, Y); c.arc(X, Y, 46, a - 0.6, a + 0.6); c.closePath(); c.fill(); c.fillStyle = '#f97316'; c.strokeStyle = '#fff'; c.lineWidth = 3; c.beginPath(); c.arc(X, Y, 8, 0, 7); c.fill(); c.stroke(); };
+  cv.addEventListener('pointerup', e => { const r = cv.getBoundingClientRect(); const X = (e.clientX - r.left) / r.width * 320, Y = (e.clientY - r.top) / r.height * 320; v.glideTo((X - ox) / sc, (Y - oy) / sc, 0.8); });
+  const chips = h('div', { id: 'roomchips' }); for (const x of R) chips.append(chip(x.r.name, false, () => { v.glideTo(x.c.x, x.c.y, 0.9); }, 'Go to ' + x.r.name));
+  chips.append(h('button', { class: 'chip tourbtn', 'aria-label': 'Interior tour', onclick: () => { const pts = tourPoints(store.p); if (pts.length < 2) { toast('Add doors between rooms for a tour'); return; } v.startTour(pts); } }, '🎥 Tour'));
+  stage.append(chips);
+}
+export async function tourClip(ctx: Ctx) {
+  const v = ctx.v3; const pts = tourPoints(store.p); if (pts.length < 2) { toast('Add doors between rooms for a tour'); return null; } const dur = Math.min(40, v.startTour(pts)); v.tour = null; const V = await import('./video');
+  const curve = new THREE.CatmullRomCurve3(pts.map(q => new THREE.Vector3(q.x, v.eyeH, q.y)), false, 'centripetal'); toast('Making the tour video…', 60000);
+  try { const out = await V.recordFlythrough(v, { seconds: dur, fps: 30, w: 1280, h: 720, onProgress: f => toast(`Making the tour video… ${Math.round(f * 100)}%`, 60000) }, undefined, t => { v.tour = { curve, t, dur }; v.tourPose(t); }); v.tour = null; toast('Tour video ready'); await shareOrDownload(out.blob, ctx.base() + '-tour.' + out.ext); return out; }
+  catch (e: any) { v.tour = null; toast('Could not make the tour: ' + (e?.message || e)); return null; }
+}

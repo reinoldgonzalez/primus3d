@@ -542,6 +542,27 @@ for (const c of CATALOG) if (!c.mset) {
 // search synonyms: things people type that aren't in the item names
 X('printer', 'Furniture', 'Printer / copier stand', i(24), i(20), i(30), '#d9dbdd', 'box', '🖨️', { tags: 'printer copier office scanner fax' });
 X('printer-big', 'Furniture', 'Office copier (floor) 30"', i(30), i(26), i(40), '#c9ccd0', 'box', '🖨️', { tags: 'printer copier office' });
+// ---- Dec 11: retaining walls + everyday items that were missing ----
+X('ret-block', 'Walls & edging', 'Segmental block retaining wall 3\' · 16\'', f(16), i(12), f(3), '#a39c90', 'wallCap', '🧱', { mset: 'wallBlock', lotAlign: true, tags: 'retaining block wall segmental keystone allan versa-lok' });
+X('ret-stone', 'Walls & edging', 'Natural stone retaining wall 2\' · 12\'', f(12), i(18), f(2), '#8f8777', 'rocks', '🪨', { finish: 'stone', tags: 'retaining stone wall boulder dry stack fieldstone' });
+X('ret-timber', 'Walls & edging', 'Timber retaining wall 2\' · 12\'', f(12), i(8), f(2), '#7a5a3c', 'wallCap', '🪵', { finish: 'wood', tags: 'retaining timber wall landscape tie wood sleeper' });
+X('ret-tier', 'Walls & edging', 'Tiered garden retaining wall (2 steps) 16\'', f(16), i(36), f(3), '#a39c90', 'wallCap', '🧱', { finish: 'stone', tags: 'retaining tiered terrace curved garden wall planter' });
+X('ret-curve', 'Walls & edging', 'Curved retaining wall 18" · 10\'', f(10), i(10), i(18), '#b0a898', 'wallCap', '🧱', { mset: 'wallBlock', tags: 'retaining curved block wall garden border' });
+X('seat-wall-cap', 'Walls & edging', 'Masonry seating wall w/ coping 20" · 12\'', f(12), i(16), i(20), '#e8e2d6', 'wallCap', '🪑', { mset: 'wallBlock', tags: 'seat wall seating masonry coping cap bench wall' });
+X('cap-wall', 'Walls & edging', 'Cap / coping wall 30" · 10\'', f(10), i(12), i(30), '#d9d2c4', 'wallCap', '🧱', { mset: 'wallBlock', tags: 'cap coping knee wall pony wall' });
+X('planter-bed', 'Walls & edging', 'Masonry planter bed 3x8', f(8), f(3), i(24), '#d9d2c4', 'raisedBed', '🌷', { tags: 'planter bed box flower garden' });
+X('boulder', 'Trees & shrubs', 'Landscape boulder 3\'', f(3), f(2.5), f(2), '#8d877c', 'rocks', '🪨', { finish: 'stone', tags: 'boulder rock stone accent' });
+X('french-drain', 'Ground cover', 'French drain / gravel swale 2x30', f(30), f(2), i(1), '#b9b2a6', 'slab', '💧', { tags: 'french drain swale gravel drainage ditch' });
+X('catch-basin', 'Ground cover', 'Catch basin / drain grate 2x2', f(2), f(2), i(2), '#4a4d50', 'box', '🕳️', { tags: 'catch basin drain grate storm inlet drainage' });
+X('solar-array', 'Sheds & equipment', 'Solar panels (roof array) 10x16', f(16), f(10), i(2), '#1f2a3a', 'box', '☀️', { elev: f(10), tags: 'solar panel pv photovoltaic roof array' });
+X('out-shower', 'Patio furniture', 'Outdoor shower', i(36), i(36), f(7.5), '#b9c2c9', 'shower', '🚿', { tags: 'outdoor shower rinse beach pool shower' });
+X('ac-pad', 'Sheds & equipment', 'AC condenser on pad', i(36), i(36), i(34), '#d9dbdd', 'acUnit', '❄️', { tags: 'ac condenser air conditioner hvac compressor outdoor unit' });
+X('curtains', 'Furniture', 'Curtains / drapes 6\' wide', f(6), i(6), f(8), '#e9e3d8', 'box', '🪟', { tags: 'curtain drapes window treatment' });
+X('blinds', 'Furniture', 'Blinds / shades 3\' wide', f(3), i(3), f(4), '#f2efe8', 'box', '🪟', { elev: f(3), tags: 'blinds shades window treatment roller' });
+X('shower-glass', 'Bathroom', 'Frameless shower glass panel 4\'', f(4), i(1), f(6.5), '#bcd7e6', 'box', '🚿', { finish: 'glass', tags: 'shower glass enclosure door frameless' });
+X('shower-niche', 'Bathroom', 'Shower niche 12x24', i(12), i(4), i(24), '#e9e5de', 'box', '🧴', { elev: f(4), tags: 'shower niche shelf recessed' });
+X('mantel', 'Furniture', 'Fireplace mantel 6\'', f(6), i(10), i(6), '#6b4a32', 'box', '🔥', { elev: f(4.5), finish: 'wood', tags: 'fireplace mantel mantle shelf' });
+X('garage-shelf', 'Garage', 'Garage shelving 6\'', f(6), i(24), f(6), '#8a8f94', 'box', '🗄️', { tags: 'garage shelving shelves storage rack' });
 for (const c of CATALOG) { if (c.cat === 'Lighting' || c.cat === 'Outdoor lighting') c.tags = ((c as any).tags || '') + ' light fixture lamp luminaire lighting'; if (c.key === 'l-bookcase') c.tags = ((c as any).tags || '') + ' bookshelf bookshelves shelf shelves library'; }
 
 export const CAT_BY_KEY: Record<string, CatItem> = Object.fromEntries(CATALOG.map(c => [c.key, c]));
@@ -585,3 +606,7 @@ export function syncSizeName(o: { kind: string; name: string; w: number; d: numb
   const it = CAT_BY_KEY[o.kind]; if (!it) return false; const auto = o.name === it.name || (o.autoName && o.name === o.autoName); if (!auto) return false;
   const n = sizedName(it, o.w, o.d); o.autoName = n; if (n === o.name) return false; o.name = n; return true;
 }
+
+// search synonyms (Dec 11)
+const SYN: [RegExp, string][] = [[/ret-|retain|seat-wall|garden-wall|cap-wall/, 'retaining block wall seat wall'], [/palm/, 'palm tree tropical'], [/shower/, 'shower bath'], [/fan/, 'fan ceiling fan'], [/light|lamp|sconce|pendant|recessed/, 'light lighting'], [/^ac|condenser|hvac|mini-split/, 'ac air conditioner hvac'], [/fence|gate/, 'fence gate privacy'], [/hedge|shrub|bush/, 'hedge shrub bush privacy'], [/tub/, 'tub bathtub bath'], [/vanity/, 'vanity sink bathroom']];
+for (const c of CATALOG) { const k = c.key + ' ' + c.name.toLowerCase(); for (const [re, t] of SYN) if (re.test(k)) c.tags = ((c as any).tags || '') + ' ' + t; }

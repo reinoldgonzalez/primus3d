@@ -233,3 +233,22 @@ body.desk .mi:hover { background: #f3efe8; }
 #catdock .cdhead { display: flex; align-items: center; gap: 8px; padding: 2px 0 6px; } #catdock .cdhead small { flex: 1; }
 #catdock .catalog { flex: 1; min-height: 0; } #catdock .catgrid { flex: 1; max-height: none; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }
 #catdock .card[draggable=true] { cursor: grab; } #catdock .cardb:hover { border-color: var(--acc2, #e8590c); }
+/* presentation bar: two tidy rows */
+#presbar { flex-direction: column; align-items: stretch; gap: 6px; max-width: min(96vw, 760px); padding: 8px 10px; }
+#presbar .prow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+#presbar .prow input { flex: 1; min-width: 90px; }
+.pchips { display: flex; gap: 6px; flex-wrap: wrap; } .pchips .chip { min-height: 40px; white-space: nowrap; }
+.stylegrid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-top: 8px; }
+.stylecard { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 2px solid #e5e1d8; border-radius: 14px; background: #fff; text-align: left; font: inherit; cursor: pointer; }
+.stylecard.on { border-color: #f97316; } .stylecard .sw { display: flex; height: 44px; border-radius: 10px; overflow: hidden; } .stylecard .sw i { flex: 1; }
+#paintbar { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 26; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; max-width: min(96vw, 720px); background: #ffffffee; border-radius: 14px; padding: 8px 10px; box-shadow: 0 8px 30px #0002; }
+#paintbar .pt { font-weight: 600; white-space: nowrap; } #paintbar .sws { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+#paintbar .swb { width: 34px; height: 34px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px #0003; cursor: pointer; } #paintbar .swb.on { box-shadow: 0 0 0 3px #f97316; }
+#paintbar input[type=color] { width: 38px; height: 38px; border: 0; padding: 0; background: none; }
+#minimap { position: absolute; top: 12px; right: 12px; width: 150px; height: 150px; border-radius: 14px; box-shadow: 0 6px 24px #0003; z-index: 24; background: #fbfaf6; touch-action: none; cursor: pointer; }
+#roomchips { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(96px + var(--sb, 0px)); z-index: 24; display: flex; gap: 6px; max-width: 92vw; overflow-x: auto; padding: 6px; background: #ffffffd9; border-radius: 16px; scrollbar-width: none; }
+#roomchips .chip { white-space: nowrap; min-height: 40px; } #roomchips .tourbtn { background: #f97316; color: #fff; border-color: #f97316; }
+@media (max-width: 600px) { #minimap { width: 112px; height: 112px; } #presbar .pacts .chip { padding: 0 10px; } }
+.card { position: relative; } .card .peek { position: absolute; left: 4px; top: 4px; width: 28px; height: 28px; border-radius: 50%; border: 0; background: #ffffffd9; box-shadow: 0 1px 4px #0002; font-size: 15px; cursor: pointer; z-index: 2; }
+.peekbody { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; } .peekimg { width: 240px; height: 240px; object-fit: contain; background: #f4f2ec; border-radius: 14px; font-size: 90px; display: flex; align-items: center; justify-content: center; }
+#tool-present { font-weight: 700; background: linear-gradient(#fff7ed, #ffedd5); } #tool-present.on { background: #f97316; color: #fff; }
