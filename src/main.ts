@@ -1343,10 +1343,10 @@ async function startViewer(code: string) {
   useLinkBiz(p.biz); const B = getBiz(); ($('#pname') as HTMLElement).textContent = `${p.name || 'Design'} — ${B.name || 'Primus'}`;
   const bar = h('div', { id: 'viewerbar' }, tierChips(p), h('button', { class: 'btn primary', onclick: () => approveModal(p, B) }, '✅ See price & approve'));
   scx.v3 = v3; const modes = h('div', { class: 'pchips' }, h('button', { class: 'chip', onclick: () => { setView('3d'); void SC.dollhouse(scx, true); } }, '🏡 Dollhouse'), h('button', { class: 'chip', onclick: () => setView('walk') }, '🚶 Walk'), h('button', { class: 'chip', onclick: () => setView('3d') }, '🔄 3D'));
-  bar.prepend(modes); $('#stage').append(bar); fitDirty = true; setView('3d'); renderTotals();
+  bar.prepend(modes); $('#stage').append(bar); const vbh = () => document.documentElement.style.setProperty('--vbh', bar.offsetHeight + 'px'); vbh(); new ResizeObserver(vbh).observe(bar); fitDirty = true; setView('3d'); renderTotals();
   const q = new URLSearchParams(location.hash.slice(1).split('&').slice(1).join('&')); const m = q.get('m'), t = q.get('t') as any;
   if (m === 'dollhouse') { await SC.dollhouse(scx, true); } else if (m === 'walk' || m === 'tour') { setView('walk'); if (m === 'tour') setTimeout(() => { const pts = SC.tourPoints(store.p); if (pts.length > 1) v3.startTour(pts); }, 600); }
-  if (t && ['day', 'golden', 'evening'].includes(t)) { await scx.ensurePresent(); presenter!.setMood(t); }
+  if (t && ['day', 'golden', 'evening'].includes(t)) { await scx.ensurePresent(); presenter!.setMood(t); const sl = document.querySelector('#presbar input[type=range]') as HTMLInputElement | null; const sync = (x: string) => { if (sl) sl.value = String(Math.round(({ day: 0.12, golden: 0.5, evening: 0.86 } as any)[x] * 100)); }; sync(t); document.getElementById('moods')?.replaceWith(SC.moodChips(scx, t, sync)); }
 }
 let tierPick = -1;
 /** Good / Better / Best chips: tap one to see the design in its materials (3D and plan), with its price. */

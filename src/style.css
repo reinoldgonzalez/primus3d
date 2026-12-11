@@ -252,3 +252,7 @@ body.desk .mi:hover { background: #f3efe8; }
 .card { position: relative; } .card .peek { position: absolute; left: 4px; top: 4px; width: 28px; height: 28px; border-radius: 50%; border: 0; background: #ffffffd9; box-shadow: 0 1px 4px #0002; font-size: 15px; cursor: pointer; z-index: 2; }
 .peekbody { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; } .peekimg { width: 240px; height: 240px; object-fit: contain; background: #f4f2ec; border-radius: 14px; font-size: 90px; display: flex; align-items: center; justify-content: center; }
 #tool-present { font-weight: 700; background: linear-gradient(#fff7ed, #ffedd5); } #tool-present.on { background: #f97316; color: #fff; }
+#presbar { width: min(94vw, 720px); }
+body:has(#viewerbar) #presbar { bottom: calc(var(--vbh, 70px) + 26px + var(--sb, 0px)) !important; }
+/* shared viewer: the bottom bar already has the mode + tier chips, keep the lighting panel to one tidy row */
+body:has(#viewerbar) #presbar .pacts, body:has(#viewerbar) #presbar .tiers { display: none; }
