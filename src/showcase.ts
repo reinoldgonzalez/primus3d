@@ -22,7 +22,7 @@ let anim = 0;
 export async function dollhouse(ctx: Ctx, on = true, animate = true) {
   const pr = await ctx.ensurePresent(); pr.setDollhouse(on); const v = ctx.v3; if (!on) { v.fitView(); return; }
   v.build(); if (!animate) { revealPose(v, 1); return; }
-  return new Promise<void>(res => { cancelAnimationFrame(anim); const t0 = performance.now(); const step = () => { const t = Math.min(1, (performance.now() - t0) / 2600); revealPose(v, t); if (t < 1) anim = requestAnimationFrame(step); else { resetReveal(v); res(); } }; anim = requestAnimationFrame(step); });
+  return new Promise<void>(res => { cancelAnimationFrame(anim); let last = performance.now(), el = 0; const step = () => { const now = performance.now(); el += Math.min(now - last, 110); last = now; const t = Math.min(1, el / 2600); /* capped step: slow devices still see the walls rise */ revealPose(v, t); if (t < 1) anim = requestAnimationFrame(step); else { resetReveal(v); res(); } }; anim = requestAnimationFrame(step); });
 }
 export async function revealClip(ctx: Ctx, seconds = 6) {
   const pr = await ctx.ensurePresent(); if (!ctx.v3.dollhouse) pr.setDollhouse(true); ctx.v3.build(); const V = await import('./video');
