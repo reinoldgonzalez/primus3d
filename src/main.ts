@@ -4,6 +4,8 @@ import { CAGE_DEFAULT, type CageCfg } from './cage';
 import './style.css';
 import { store, setViewSkin, DEFAULT_OPTIONS, newProject, uid, Pt, Wall, Room, Obj, Project, dist, wallLen, wallAngle, wallDir, polyArea, polyPerimeter, roomOutline, FLOORS, findSel, mergeCollinearWalls, migrate, ScanRef } from './model';
 import { PlanView, Tool, findEnclosure } from './plan';
+import * as SK from './sketch';
+import * as MK from './mockup';
 import { View3D } from './view3d';
 import { PhotoView, PHOTO_MATS, PHOTO_SPRITES } from './photo';
 import { fmtLen, fmtArea, parseLen, setUnits, getUnits, fmtAngle, FT, IN } from './units';
@@ -35,13 +37,17 @@ const plan = new PlanView($('#plan') as HTMLCanvasElement, {
   askDistance: async (m) => { const s = await prompt('Set real length', `You marked ${fmtLen(m)} on the image. What is the real length?`, '', 'Examples: 12\' 6"  ·  12 6  ·  150"  ·  3.5m'); if (s == null) return null; const v = parseLen(s); if (!v) { toast('Could not read that length'); return null; } return v; },
   onDraftChange: () => { updateHint(); updateDraftBar(); },
   toast,
+  onSketch: (res, kind) => sketchChip(res, kind),
+  onDimTap: (id, sx, sy) => lengthEditor(id, sx, sy),
 });
 let underlay: any = null;
 const v3 = new View3D($('#v3d'), {
   askDistance: async (m) => { const s = await prompt('Real distance', `Those two points are ${fmtLen(m)} apart in the scan. Real distance?`, ''); if (s == null) return null; return parseLen(s); },
   toast, onScanUnderlay: (u) => { underlay = u; plan.scanUnderlay = u; plan.redraw(); },
 });
-scx.v3 = v3; let paintMode = false; v3.onWallTap = (kind, id) => { if (paintMode && view === '3d' && !store.readOnly) SC.paintBar(scx, kind, id); };
+scx.v3 = v3; let paintMode = false; let mockOn = false;
+/** ✏️ 3D mockup pen: on = draw on walls / floors instead of orbiting (two fingers still orbit / zoom). */
+function setMock(on: boolean) { mockOn = on; MK.setMockup(v3, on); if (on) { paintMode = false; document.getElementById('paintbar')?.remove(); MK.mockBar(v3, () => setMock(false)); toast('Draw on a wall or floor · two fingers or right-drag to orbit', 3000); } else document.getElementById('mockbar')?.remove(); renderDock(); } v3.onWallTap = (kind, id) => { if (paintMode && view === '3d' && !store.readOnly) SC.paintBar(scx, kind, id); };
 store.on(w => { if (w === 'select' && !store.sel) document.getElementById('paintbar')?.remove(); });
 const photo = new PhotoView($('#photo') as HTMLCanvasElement);
 photo.onChange = () => renderDock();
@@ -54,6 +60,7 @@ function setView(v: View) {
   const show3d = v === '3d' || v === 'walk' || (split && v === 'plan');
   plan.setVisible(v === 'plan' || (split && v === '3d')); v3.setActive(show3d);
   if (v === 'walk') { SC.stopReveal(v3); v3.setMode('walk'); } else if (v3.mode === 'walk') v3.setMode('orbit');
+  if (v !== '3d' && mockOn) setMock(false);
   scx.v3 = v3; document.getElementById('paintbar')?.remove(); if (v === 'walk') { if (v3.needsBuild) v3.build(); SC.walkUI(scx, true); } else SC.walkUI(scx, false);
   if (show3d) requestAnimationFrame(() => { v3.resize(); if (fitDirty) { v3.fitView(); fitDirty = false; } });
   if (v === 'photo') { photo.resize(); if (store.p.photos.length && !photo.design) photo.open(store.p.photos[store.p.photos.length - 1]); }
@@ -69,6 +76,7 @@ $('#splitBtn').addEventListener('click', () => { split = !split; $('#splitBtn').
 const DOCK_KEYS: Record<string, string> = { select: 'V', sel3: 'V', psel: 'V', wall: 'W', room: 'R', measure: 'M', meas3: 'M', door: 'D', item: 'I', quick: 'Q', erase: 'E', layers: 'L', aer: 'A', reset: 'F' };
 interface DockBtn { id: string; icon: string; label: string; on?: boolean; act: () => void }
 function renderDock() {
+  syncSketchBar();
   const d = $('#dock'); d.innerHTML = ''; let btns: DockBtn[] = [];
   if (view === 'plan') btns = [
     { id: 'select', icon: '👆', label: 'Select', on: plan.tool === 'select' && !plan.eraser, act: () => setTool('select') },
@@ -78,6 +86,7 @@ function renderDock() {
     { id: 'erase', icon: '🧽', label: plan.eraser ? 'Eraser ON' : 'Eraser', on: plan.eraser, act: () => { const on = !plan.eraser; setTool('select'); plan.eraser = on; store.select(null); renderDock(); updateHint(); toast(on ? 'Eraser: tap anything to delete it, one at a time. Tap Eraser again to stop.' : 'Eraser off'); } },
     { id: 'layers', icon: '📋', label: 'Objects', act: () => objectsList() },
     { id: 'quick', icon: '⬛', label: 'Quick room', act: () => quickRoom() },
+    { id: 'sketch', icon: '✏️', label: 'Sketch', on: plan.tool === 'sketch', act: () => setTool(plan.tool === 'sketch' ? 'select' : 'sketch') },
     { id: 'wall', icon: '📏', label: 'Draw walls', on: plan.tool === 'wall' && !plan.fenceKind, act: () => setTool('wall') },
     { id: 'room', icon: '🔷', label: 'Floor / area', on: plan.tool === 'room' && !plan.roomPreset, act: () => areaMenu() },
     { id: 'door', icon: '🚪', label: 'Door/window', on: ['door', 'window', 'slider', 'opening'].includes(plan.tool), act: () => openCatalog('Doors') },
@@ -96,6 +105,7 @@ function renderDock() {
     { id: 'dollhouse', icon: '🏡', label: 'Dollhouse', on: v3.dollhouse, act: async () => { scx.v3 = v3; await SC.dollhouse(scx, !v3.dollhouse); renderDock(); } },
     { id: 'ceil', icon: '🏠', label: 'Ceilings', on: v3.showCeilings, act: () => { v3.showCeilings = !v3.showCeilings; store.emit('change'); renderDock(); } },
     { id: 'video', icon: '🎬', label: 'Video', on: false, act: () => void videoMenu() },
+    { id: 'mockup', icon: '✏️', label: 'Mockup', on: mockOn, act: () => setMock(!mockOn) },
     { id: 'paint', icon: '🖌️', label: 'Paint', on: paintMode, act: () => { paintMode = !paintMode; if (!paintMode) document.getElementById('paintbar')?.remove(); renderDock(); toast(paintMode ? 'Paint: tap a wall or floor in 3D' : 'Paint off', 2200); } },
     { id: 'roof', icon: '🛖', label: 'Roof', on: presenter?.on ? (store.p as any).roof?.show !== false : v3.showRoof, act: () => { if (presenter?.on) { const on = (store.p as any).roof?.show !== false; store.mutate(p => { (p as any).roof = { ...((p as any).roof || {}), show: !on }; }); renderDock(); return; } v3.showRoof = !v3.showRoof; store.emit('change'); renderDock(); if (v3.showRoof && !(store.p as any).roof) toast('Automatic roof from the walls. Menu → Roof to pick hip/gable and pitch.', 4000); } },
   ];
@@ -183,7 +193,44 @@ async function photoMeasure(reset = false) {
 }
 function setTool(t: Tool) { if (view !== 'plan') setView('plan'); if (t !== 'select' && store.sel) store.select(null); if (t !== 'room') plan.roomPreset = null; plan.eraser = false; plan.fenceKind = null; plan.setTool(t); renderDock(); updateHint(); }
 
+// ---------- ✏️ Sketch: settings strip, the "was that right?" chip, and the exact-length editor ----------
+function syncSketchBar() {
+  const on = view === 'plan' && plan.tool === 'sketch'; let bar = document.getElementById('sketchbar'); if (!on) { bar?.remove(); return; } if (bar) return;
+  const o = plan.sketchOpts; const seg = (opts: [string, string][], cur: () => string, set: (v: string) => void, title: string) => { const w = h('div', { class: 'pchips', role: 'group', 'aria-label': title }); const draw = () => { w.innerHTML = ''; for (const [v, l] of opts) w.append(h('button', { class: 'chip' + (cur() === v ? ' on' : ''), 'aria-label': title + ' ' + l, onclick: () => { set(v); draw(); } }, l)); }; draw(); return w; };
+  bar = h('div', { id: 'sketchbar' }, h('span', { class: 'pt' }, '✏️ Sketch'),
+    seg([['90', '90°'], ['45', '45°'], ['0', 'Free']], () => String(o.snap), v => { o.snap = +v as any; }, 'Angle snap'),
+    seg([['1', '⤾ Close'], ['0', 'Open']], () => (o.close ? '1' : '0'), v => { o.close = v === '1'; }, 'Auto-close'),
+    seg([['wall', '🧱 Wall'], ['retaining', '🪨 Retaining'], ['fence', '🚧 Fence']], () => plan.sketchAs, v => { plan.sketchAs = v as any; }, 'Sketch as'),
+    h('button', { class: 'btn', 'aria-label': 'Done sketching', onclick: () => setTool('select') }, '✓ Done'));
+  $('#stage').append(bar);
+}
+let chipT: any = 0;
+function sketchChip(res: { walls: string[]; objects: string[]; room?: string }, kind: string) {
+  document.getElementById('sketchchip')?.remove(); clearTimeout(chipT); const ids = res.walls; const curved = store.p.walls.some(w => ids.includes(w.id) && w.curve);
+  const what = kind.startsWith('poly') ? `${ids.length || res.objects.length} sides${res.room ? ' · room added' : ''}` : kind === 'curve' ? 'curved wall' : 'straight wall';
+  const chip = h('div', { id: 'sketchchip' }, h('span', {}, '✨ ' + what),
+    ...(ids.length ? [curved ? h('button', { class: 'chip', onclick: () => { store.mutate(P => SK.flipCurve(P, ids, false)); chip.remove(); } }, '📏 Straighten') : h('button', { class: 'chip', onclick: () => { store.mutate(P => SK.flipCurve(P, ids, true)); chip.remove(); } }, '⌒ Make curve')] : []),
+    h('button', { class: 'chip', onclick: () => { store.undo(); chip.remove(); } }, '↶ Undo'));
+  $('#stage').append(chip); chipT = setTimeout(() => chip.remove(), 6000);
+}
+/** "12", "12'", "12'6\"", "12 6", "12ft 6in", "150\"", "3.5m" → meters (a bare number = feet). */
+function parseSize(t: string): number | null { let s = t.trim().toLowerCase().replace(/\s*(feet|foot|ft)\b\.?/g, "'").replace(/\s*(inches|inch|in)\b\.?/g, '"'); if (/^\d+(\.\d+)?$/.test(s)) s += "'"; const v = parseLen(s); return v && v > 0 ? v : null; }
+/** Inline exact-length editor next to a wall's dimension (or from the selection bar). Corners stay joined; one undo step. */
+function lengthEditor(id: string, sx?: number, sy?: number) {
+  document.getElementById('leneditor')?.remove(); const w = store.wall(id); if (!w || store.readOnly) return; store.select({ kind: 'wall', id });
+  let anchor: 'auto' | 'a' | 'center' | 'b' = 'auto';
+  const inp = h('input', { class: 'inp', value: fmtLen(SK.wallLenOf(w)), 'aria-label': 'Wall length', inputmode: 'decimal', autocomplete: 'off', enterkeyhint: 'done' }) as HTMLInputElement;
+  const anc = h('div', { class: 'pchips', role: 'group', 'aria-label': 'Keep fixed' }); const drawA = () => { anc.innerHTML = ''; for (const [v, l] of [['auto', 'Auto'], ['a', 'Start'], ['center', 'Center'], ['b', 'End']] as const) anc.append(h('button', { class: 'chip' + (anchor === v ? ' on' : ''), 'aria-label': 'Keep ' + l + ' fixed', onclick: () => { anchor = v; drawA(); } }, l)); }; drawA();
+  const box = h('div', { id: 'leneditor', role: 'dialog', 'aria-label': 'Set wall length' }, h('b', {}, w.curve ? '⌒ Curved wall length' : '📏 Wall length'), inp, h('small', { class: 'muted' }, 'Keep fixed:'), anc,
+    h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => box.remove() }, 'Cancel'), h('button', { class: 'btn primary', onclick: () => apply() }, 'Set')));
+  const apply = () => { const v = parseSize(inp.value); if (!v) { inp.classList.add('bad'); toast('Try 12\' 6" · 12 6 · 150" · 3.5m'); return; } let ok = false; store.mutate(P => { ok = SK.setWallLength(P, id, v, anchor); }); box.remove(); if (ok) toast(`Wall set to ${fmtLen(v)} · corners kept joined · Undo to go back`); };
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') apply(); if (e.key === 'Escape') box.remove(); });
+  const st = $('#stage'); st.append(box); const r = st.getBoundingClientRect(); const pr = $('#plan').getBoundingClientRect();
+  if (sx != null && sy != null) { box.style.left = Math.max(8, Math.min(r.width - box.offsetWidth - 8, pr.left - r.left + sx - box.offsetWidth / 2)) + 'px'; box.style.top = Math.max(8, Math.min(r.height - box.offsetHeight - 8, pr.top - r.top + sy + 18)) + 'px'; } else box.classList.add('center');
+  setTimeout(() => { inp.focus(); inp.select(); }, 30);
+}
 const HINTS: Record<string, string> = {
+  sketch: 'Draw with your mouse, finger or pencil: a line, a curve, or a whole room in one stroke. It straightens and joins the lines for you. Tap a length label later to set the exact size.',
   select: 'Tap anything to select it. Drag to move. Drag the round handles to resize. Pinch to zoom, drag empty space to pan.',
   wall: 'Tap where the wall starts, then tap each corner. Type an exact length below. Tap the first point or ✓ Done to finish.',
   room: 'Drag a rectangle, or tap the corners of the floor/area (tap the first corner to close it). Or tap “Fill inside walls”.',
@@ -227,7 +274,7 @@ store.on(w => { if (w === 'select' || w === 'change' || w === 'load') { renderCt
 function renderCtx() {
   const c = $('#ctxbar'); c.innerHTML = ''; const s = store.sel; const it = s && findSel(store.p, s);
   if (!s || !it || view === 'photo' || view === 'walk') { c.style.display = 'none'; return; } c.style.display = '';
-  const name = s.kind === 'wall' ? `Wall ${fmtLen(wallLen(it))}` : s.kind === 'room' ? `${it.name} · ${fmtArea(netArea(store.p, it.id) ?? polyArea(roomOutline(it)))}` : s.kind === 'object' ? it.name : s.kind === 'opening' ? (OPENINGS.find(o => o.style === it.style && o.kind === it.kind)?.name.replace(/\s*\d.*$/, '') || it.kind) + ' ' + fmtLen(it.width, { short: true }) : s.kind === 'measure' ? 'Measure ' + fmtLen(Math.hypot(it.b.x - it.a.x, it.b.y - it.a.y, it.b.z - it.a.z)) : s.kind === 'background' ? 'Blueprint' : 'Scan';
+  const name = s.kind === 'wall' ? `Wall ${fmtLen(SK.wallLenOf(it))}` : s.kind === 'room' ? `${it.name} · ${fmtArea(netArea(store.p, it.id) ?? polyArea(roomOutline(it)))}` : s.kind === 'object' ? it.name : s.kind === 'opening' ? (OPENINGS.find(o => o.style === it.style && o.kind === it.kind)?.name.replace(/\s*\d.*$/, '') || it.kind) + ' ' + fmtLen(it.width, { short: true }) : s.kind === 'measure' ? 'Measure ' + fmtLen(Math.hypot(it.b.x - it.a.x, it.b.y - it.a.y, it.b.z - it.a.z)) : s.kind === 'background' ? 'Blueprint' : 'Scan';
   c.append(h('span', { class: 'cname', onclick: () => openSheet('props') }, name));
   const B = (icon: string, label: string, fn: () => void, cls = '') => c.append(h('button', { class: 'cbtn ' + cls, title: label, 'aria-label': label, onclick: fn }, h('span', {}, icon), h('small', {}, label)));
   B('✏️', 'Edit', () => openSheet('props'));
@@ -235,7 +282,7 @@ function renderCtx() {
   if (s.kind === 'object') { B('📏', 'Size', () => sizeDialog(it)); B('⟳', 'Rotate', () => store.mutate(() => { it.rot = (it.rot + Math.PI / 2) % (Math.PI * 2); })); B('⧉', 'Copy', () => duplicate()); B('🎨', 'Color', () => openSheet('props', 'color')); if (isSurfaceObj(it)) layerBtns(); }
   if (s.kind === 'room') { B('⧉', 'Copy', () => duplicate()); B('🎨', 'Material', () => openSheet('props', 'mat')); B('🏗️', (it as any).cage ? 'Cage ✓' : 'Cage', () => cageMenu(it.id)); if (isSurfaceRoom(it)) layerBtns(); }
   if (s.kind === 'opening') { B('⇋', 'Flip', () => store.mutate(() => { it.flip = !it.flip; })); B('⇆', 'Hinge', () => store.mutate(() => { it.hingeRight = !it.hingeRight; })); }
-  if (s.kind === 'wall') { B('🎨', 'Paint', () => openSheet('props', 'color')); B('➗', 'Split', () => splitWall(it)); B('🔗', 'Join', () => { let k = 0; store.mutate(p => { k = mergeCollinearWalls(p); }); store.select(null); toast(k ? `Joined ${k} straight wall piece${k > 1 ? 's' : ''} that met end to end.` : 'Nothing to join — no straight walls meet end to end without a crossing wall.'); }); }
+  if (s.kind === 'wall') { B('📏', 'Length', () => lengthEditor(it.id)); B('🎨', 'Paint', () => openSheet('props', 'color')); B('➗', 'Split', () => splitWall(it)); B('🔗', 'Join', () => { let k = 0; store.mutate(p => { k = mergeCollinearWalls(p); }); store.select(null); toast(k ? `Joined ${k} straight wall piece${k > 1 ? 's' : ''} that met end to end.` : 'Nothing to join — no straight walls meet end to end without a crossing wall.'); }); }
   if (s.kind !== 'background' && s.kind !== 'scan') B('🗑️', 'Delete', () => deleteSel(), 'danger');
   B('✕', 'Done', () => store.select(null));
 }

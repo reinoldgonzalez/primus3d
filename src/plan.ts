@@ -1,4 +1,5 @@
-import { roomOutline } from './model';
+import * as SK from './sketch';
+import { roomOutline, wallArc, wallPts, wallTrueLen, distToWall, wallMid } from './model';
 import { drawSite } from './site';
 import { placeLabel, labelsReset } from './labels';
 import { store, visibleProject, Pt, Wall, Opening, Obj, Project, uid, dist, wallLen, wallDir, pointOnWall, projectOnSeg, polyArea, polyCentroid, pointInPoly, objCorners, wallOpenings, FLOORS, OBJECT_PRESETS, Selection, OpeningKind } from './model';
@@ -9,11 +10,13 @@ import { roofPlanShape } from './roof';
 import { netOf, Net } from './layers';
 import { cageCfg, cagePosts } from './cage';
 
-export type Tool = 'select' | 'wall' | 'room' | 'door' | 'window' | 'opening' | 'slider' | 'object' | 'measure' | 'calibrate' | 'pan';
+export type Tool = 'select' | 'sketch' | 'wall' | 'room' | 'door' | 'window' | 'opening' | 'slider' | 'object' | 'measure' | 'calibrate' | 'pan';
 export interface PlanHooks {
   askDistance(measuredM: number): Promise<number | null>;
   onDraftChange(): void;
   toast(msg: string): void;
+  onSketch?(res: { walls: string[]; objects: string[]; room?: string }, kind: string): void;
+  onDimTap?(wallId: string, sx: number, sy: number): void;
 }
 export interface ViewXf { cx: number; cy: number; scale: number }
 export interface Underlay { img: CanvasImageSource; x: number; y: number; w: number; h: number; opacity: number }
@@ -51,6 +54,8 @@ export class PlanView {
   spaceDown = false;
   hover: Selection | null = null;
   lastDir = 0;
+  /** ✏️ Sketch: raw stroke + settings */
+  sketchPts: Pt[] = []; sketchOpts: SK.SketchOpts = { snap: 90, close: true }; sketchAs: SK.SketchAs = 'wall';
 
   constructor(public canvas: HTMLCanvasElement, public hooks: PlanHooks) {
     this.ctx = canvas.getContext('2d')!;
@@ -134,7 +139,7 @@ export class PlanView {
     const tol = 10 / this.v.scale; const P = visibleProject(store.p); const sel = store.sel;
     // handles of current selection
     if (sel) {
-      if (sel.kind === 'wall' || sel.kind === 'joint') { const w = store.wall(sel.id); if (w) for (const q of [w.a, w.b]) if (dist(p, q) < tol * 1.6) return { kind: 'joint', id: w.id, pt: { ...q } }; }
+      if (sel.kind === 'wall' || sel.kind === 'joint') { const w = store.wall(sel.id); if (w) { for (const q of [w.a, w.b]) if (dist(p, q) < tol * 1.6) return { kind: 'joint', id: w.id, pt: { ...q } }; if (dist(p, wallMid(w)) < tol * 1.6) return { kind: 'bulge' as any, id: w.id }; } }
       if (sel.kind === 'object') { const o = P.objects.find(o => o.id === sel.id); if (o) {
         // bigger hit areas (fingers); the nearest handle wins when several overlap on a small item
         const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches; const hr = (coarse ? 30 : 20) / this.v.scale;
@@ -151,7 +156,7 @@ export class PlanView {
     for (const o of P.openings) { const w = store.wall(o.wallId); if (!w) continue; const c = pointOnWall(w, o.t); const pr = projectOnSeg(p, w.a, w.b); if (pr.d < w.thickness / 2 + tol && Math.abs(pr.t - o.t) < o.width / 2) return { kind: 'opening', id: o.id }; void c; }
     for (const m of P.measures) { const pr = projectOnSeg(p, { x: m.a.x, y: m.a.z }, { x: m.b.x, y: m.b.z }); if (pr.d < tol) return { kind: 'measure', id: m.id }; }
     for (let i = P.objects.length - 1; i >= 0; i--) { const o = P.objects[i]; if (pointInPoly(p, objCorners(o))) return { kind: 'object', id: o.id }; }
-    for (const w of P.walls) { const pr = projectOnSeg(p, w.a, w.b); if (pr.d < w.thickness / 2 + tol) return { kind: 'wall', id: w.id }; }
+    for (const w of P.walls) { if (distToWall(p, w) < w.thickness / 2 + tol) return { kind: 'wall', id: w.id }; }
     for (let i = P.rooms.length - 1; i >= 0; i--) { const r = P.rooms[i]; if (pointInPoly(p, roomOutline(r))) return { kind: 'room', id: r.id }; }
     return null;
   }
@@ -162,25 +167,27 @@ export class PlanView {
   onDown(e: PointerEvent) {
     if (e.pointerType === 'pen') { this.penUntil = Infinity; for (const id of [...this.pointers.keys()]) this.pointers.delete(id); this.drag = null; this.pinch = null; }
     else if (e.pointerType === 'touch' && performance.now() < this.penUntil) return;
-    this.canvas.setPointerCapture(e.pointerId);
+    try { this.canvas.setPointerCapture(e.pointerId); } catch { /* synthetic or already-lifted pointer */ }
     const s = this.sp(e); this.pointers.set(e.pointerId, s);
     if (this.pointers.size === 2) {
       // start pinch; cancel single-finger drag
       if (this.drag && this.drag.moved && this.drag.kind !== 'pan') store.end();
-      this.drag = null;
+      this.drag = null; this.sketchPts = [];
       const [a, b] = [...this.pointers.values()]; const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
       this.pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), mid, scale: this.v.scale, world: this.toWorld(mid.x, mid.y) }; return;
     }
     if (this.pointers.size > 2) return;
     const p = this.toWorld(s.x, s.y);
     if (e.button === 1 || e.button === 2 || this.tool === 'pan' || (this.spaceDown && e.button === 0)) { this.drag = { kind: 'pan', start: p, last: p, moved: false, screen: s }; this.updateCursor(); return; }
+    if (this.tool === 'sketch' && e.button === 0) { this.sketchPts = [p]; this.drag = { kind: 'sketch', start: p, last: p, moved: false, screen: s }; this.redraw(); return; }
+    if (this.tool === 'select' && !this.place && !this.eraser && this.hooks.onDimTap) { const wd = this.dimAt(s.x, s.y); if (wd) { this.hooks.onDimTap(wd, s.x, s.y); return; } }
     if (this.tool === 'select' && this.place) { this.drag = { kind: 'place', start: p, last: p, moved: false, screen: s }; return; }
     if (this.tool === 'select' && this.eraser) { const h = this.hit(p); if (h && h.kind !== 'background' && h.kind !== 'scan') this.onErase?.({ kind: h.kind === 'joint' ? 'wall' : h.kind, id: h.id }); else this.drag = { kind: 'pan', start: p, last: p, moved: false, screen: s }; return; }
     if (this.tool === 'select') {
       const h = this.hit(p);
       if (h) {
         // keep selection kind for handles
-        if (h.kind === 'joint') store.select({ kind: 'wall', id: h.id }); else if (!(store.sel && store.sel.id === h.id && h.pt)) store.select({ kind: h.kind, id: h.id });
+        if (h.kind === 'joint' || (h.kind as any) === 'bulge') { if (store.sel?.kind !== 'wall' || store.sel.id !== h.id) store.select({ kind: 'wall', id: h.id }); } else if (!(store.sel && store.sel.id === h.id && h.pt)) store.select({ kind: h.kind, id: h.id });
         this.drag = { kind: h.kind, start: p, last: p, data: h, moved: false, screen: s };
         if (h.kind === 'room' && h.pt && h.pt.y === -9) { const dd = this.drag; clearTimeout(this.lpTimer); this.lpTimer = setTimeout(() => { if (this.drag !== dd || dd.moved) return; const r = store.p.rooms.find(q => q.id === h.id); if (!r || r.pts.length <= 3) { this.hooks.toast?.('An area needs at least 3 points'); return; } this.drag = null; store.mutate(p => { const rr = p.rooms.find(q => q.id === h.id); rr?.pts.splice(h.pt!.x, 1); }); navigator.vibrate?.(30); this.hooks.toast?.('Point removed'); this.redraw(); }, 550); }
       } else if (store.p.background && store.sel?.kind === 'background' && !store.p.background.locked) {
@@ -212,6 +219,7 @@ export class PlanView {
     }
     const p = this.toWorld(s.x, s.y);
     const d = this.drag;
+    if (d?.kind === 'sketch') { const ev = (e as any).getCoalescedEvents?.() as PointerEvent[] | undefined; for (const ce of ev && ev.length ? ev : [e]) { const q = this.toWorld(this.sp(ce).x, this.sp(ce).y); const last = this.sketchPts[this.sketchPts.length - 1]; if (!last || dist(q, last) * this.v.scale > 1.5) this.sketchPts.push(q); } d.moved = true; this.cursor = p; this.redraw(); return; }
     if (!d) { // hover preview (mouse)
       if (e.pointerType === 'mouse') { if ((this.tool === 'select' && !this.place) && !this.spaceDown) { const h = this.hit(p); this.setHover(h && h.kind !== 'joint' && h.kind !== 'background' && h.kind !== 'scan' && !h.pt ? { kind: h.kind, id: h.id } : h && h.pt ? { kind: h.kind === 'joint' ? 'wall' : h.kind, id: h.id } : null); } else this.setHover(null); }
       if (this.tool !== 'select' && this.tool !== 'pan') { this.cursor = this.toolSnap(p); if (this.wallStart && this.cursor) this.lastDir = Math.atan2(this.cursor.y - this.wallStart.y, this.cursor.x - this.wallStart.x); this.hooks.onDraftChange(); this.redraw(); }
@@ -223,6 +231,9 @@ export class PlanView {
     switch (d.kind) {
       case 'pan': case 'pan-select': { this.v.cx -= (s.x - d.screen.x) / this.v.scale; this.v.cy -= (s.y - d.screen.y) / this.v.scale; d.screen = s; this.redraw(); return; }
       case 'tap': { if (this.tool === 'room' && !this.roomPts.length) { this.rectDraft = { a: this.toolSnap(d.start), b: this.toolSnap(p) }; this.redraw(); return; } this.cursor = this.toolSnap(p); if (this.wallStart && this.cursor) this.lastDir = Math.atan2(this.cursor.y - this.wallStart.y, this.cursor.x - this.wallStart.x); this.hooks.onDraftChange(); this.redraw(); return; }
+      case 'bulge': {
+        const w = store.wall(d.data.id); if (!w) break; const dd = wallDir(w); const m = { x: (w.a.x + w.b.x) / 2, y: (w.a.y + w.b.y) / 2 }; let sv = (p.x - m.x) * -dd.y + (p.y - m.y) * dd.x; if (Math.abs(sv) < 0.08) sv = 0; sv = Math.max(-wallLen(w) * 0.5, Math.min(wallLen(w) * 0.5, sv)); w.curve = sv || undefined; break;
+      }
       case 'joint': {
         const pt0 = d.data.pt as Pt; const q = this.snapPoint(p, null, d.data.id);
         for (const w of P.walls) { if (dist(w.a, pt0) < 1e-4) w.a = { ...q }; if (dist(w.b, pt0) < 1e-4) w.b = { ...q }; }
@@ -285,6 +296,7 @@ export class PlanView {
     this.pointers.delete(e.pointerId);
     if (this.pinch) { if (this.pointers.size < 2) { this.pinch = null; this.drag = null; } return; }
     clearTimeout(this.lpTimer); const d = this.drag; this.drag = null; this.updateCursor(); if (!d) return;
+    if (d.kind === 'sketch') { if (cancel) { this.sketchPts = []; this.redraw(); } else this.finishSketch(); return; }
     if (d.moved) { if (!['pan', 'pan-select', 'tap'].includes(d.kind)) store.end(); if (d.kind !== 'tap') return; }
     if (cancel) return;
     if (d.kind === 'pan-select' && !d.moved) { store.select(null); return; }
@@ -396,6 +408,18 @@ export class PlanView {
     this.roomPts = []; this.hooks.onDraftChange(); this.redraw();
   }
   /** Detect room from walls enclosing the tapped point (uses wall graph cycle). */
+  /** Clean up the stroke just drawn and add it as walls (or retaining walls / fence). */
+  finishSketch() {
+    const pts = this.sketchPts; this.sketchPts = []; let sh = SK.recognize(pts, this.sketchOpts); if (!sh) { if (pts.length > 1) this.hooks.toast('Draw a little longer'); this.redraw(); return; }
+    sh = SK.snapEnds(store.p, sh); let res: any = null; store.mutate(P => { res = SK.commitShape(P, sh!, this.sketchAs); });
+    if (res && (res.walls.length || res.objects.length)) this.hooks.onSketch?.(res, sh.kind + (sh.closed ? ' closed' : '')); this.redraw();
+  }
+  /** Wall dimension label under a screen point (tap it to type the exact length). */
+  dimAt(sx: number, sy: number): string | null {
+    if (!this.showDims) return null; const P = store.p; let gcx = 0, gcy = 0; for (const w of P.walls) { gcx += w.a.x + w.b.x; gcy += w.a.y + w.b.y; } gcx /= (2 * P.walls.length || 1); gcy /= (2 * P.walls.length || 1);
+    const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches; let best: string | null = null, bd = coarse ? 26 : 18;
+    for (const w of P.walls) { if (w.hidden) continue; const m = dimPoint(w, gcx, gcy, this.v.scale); if (!m) continue; const q = this.toScreen(m); const dd = Math.hypot(q.x - sx, q.y - sy); if (dd < bd) { bd = dd; best = w.id; } } return best;
+  }
   autoRoomAt(p: Pt): boolean {
     const poly = findEnclosure(store.p, p); if (!poly) return false;
     const r = { id: uid(), name: `Room ${store.p.rooms.length + 1}`, pts: poly, floor: 'tile', ceilingHeight: store.p.defaults.ceiling, showCeiling: true };
@@ -431,6 +455,8 @@ export class PlanView {
       const m = this.toScreen({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }); label(c, m.x, m.y - 16, fmtLen(dist(a, b)), '#d9480f');
       c.restore(); c.save(); this.applyXf(c);
     }
+    if (this.tool === 'sketch' && this.sketchPts.length > 1) { const q = this.sketchPts; c.strokeStyle = '#e8590c'; c.lineWidth = 3 * px; c.lineCap = 'round'; c.lineJoin = 'round'; c.globalAlpha = 0.85; c.beginPath(); q.forEach((t, i) => i ? c.lineTo(t.x, t.y) : c.moveTo(t.x, t.y)); c.stroke(); c.globalAlpha = 1;
+      let L = 0; for (let i = 1; i < q.length; i++) L += dist(q[i - 1], q[i]); c.restore(); c.save(); const e = this.toScreen(q[q.length - 1]); label(c, e.x + 18, e.y - 22, fmtLen(L, { short: true }), '#e8590c'); c.restore(); c.save(); this.applyXf(c); }
     if (this.rectDraft) { const r = this.rectDraft; c.fillStyle = '#1971c233'; c.strokeStyle = '#1971c2'; c.lineWidth = 2 * px; c.fillRect(Math.min(r.a.x, r.b.x), Math.min(r.a.y, r.b.y), Math.abs(r.b.x - r.a.x), Math.abs(r.b.y - r.a.y)); c.strokeRect(Math.min(r.a.x, r.b.x), Math.min(r.a.y, r.b.y), Math.abs(r.b.x - r.a.x), Math.abs(r.b.y - r.a.y));
       c.save(); c.fillStyle = '#1971c2'; c.font = `bold ${13 * px}px system-ui`; c.textAlign = 'center'; c.fillText(`${fmtLen(Math.abs(r.b.x - r.a.x), { short: true })} × ${fmtLen(Math.abs(r.b.y - r.a.y), { short: true })}`, (r.a.x + r.b.x) / 2, (r.a.y + r.b.y) / 2); c.restore(); }
     if (this.tool === 'room' && this.roomPts.length) {
@@ -527,6 +553,9 @@ export function drawPlan(c: CanvasRenderingContext2D, P0: Project, v: ViewXf, W:
   const selWall = o.sel && (o.sel.kind === 'wall' || o.sel.kind === 'joint') ? o.sel.id : null;
   for (const w of P.walls) {
     const L = wallLen(w); if (L < 1e-6) continue; const d = wallDir(w); const n = { x: -d.y, y: d.x }; const h = w.thickness / 2;
+    if (wallArc(w)) { // curved wall: a thick arc
+      const pts = wallPts(w, 40); c.strokeStyle = selWall === w.id ? '#1c7ed6' : o.review ? 'rgba(224,49,49,0.78)' : (o.print ? '#2b2b2b' : (document.body.classList.contains('sun') ? '#000' : '#3d3a35')); c.lineWidth = w.thickness; c.lineCap = 'square'; c.lineJoin = 'round';
+      c.beginPath(); pts.forEach((q, i) => i ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y)); c.stroke(); c.lineCap = 'butt'; if (selWall === w.id && o.handles) wallHandles(c, w, px); continue; }
     // extend ends that connect to other walls (for clean corners)
     const ext = (pt: Pt) => P.walls.some(o2 => o2 !== w && (dist(o2.a, pt) < 1e-3 || dist(o2.b, pt) < 1e-3)) ? h : 0;
     const ea = ext(w.a), eb = ext(w.b);
@@ -586,7 +615,7 @@ export function drawPlan(c: CanvasRenderingContext2D, P0: Project, v: ViewXf, W:
       if (op.header && HEADER_BY_KEY[op.header] && !o.print) { const L2 = headerLen(op.width, op.header) / 2; c.strokeStyle = '#b07a2a'; c.lineWidth = 2 * px; c.setLineDash([7 * px, 4 * px]); c.beginPath(); c.moveTo(ctr.x - d.x * L2, ctr.y - d.y * L2); c.lineTo(ctr.x + d.x * L2, ctr.y + d.y * L2); c.stroke(); c.setLineDash([]);
         { const sg = op.flip ? 1 : -1; c.save(); c.translate(ctr.x + n.x * (h + 14 * px) * sg, ctr.y + n.y * (h + 14 * px) * sg); let ang = Math.atan2(d.y, d.x); if (ang > Math.PI / 2 || ang < -Math.PI / 2) ang += Math.PI; c.rotate(ang); c.font = `600 ${10 * px}px system-ui`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillStyle = '#8a5a12'; c.fillText('HDR ' + HEADER_BY_KEY[op.header].name, 0, 0); c.restore(); } }
     }
-    if (selWall === w.id && o.handles) for (const q of [w.a, w.b]) { c.fillStyle = '#fff'; c.strokeStyle = '#1c7ed6'; c.lineWidth = 2 * px; c.beginPath(); c.arc(q.x, q.y, 7 * px, 0, 7); c.fill(); c.stroke(); }
+    if (selWall === w.id && o.handles) wallHandles(c, w, px);
   }
   // roof (eaves + hips/ridges) and screen cages, dashed overlays so the plan shows what the takeoff includes
   if (o.roof !== false) {
@@ -645,6 +674,7 @@ export function drawPlan(c: CanvasRenderingContext2D, P0: Project, v: ViewXf, W:
   let gcx = 0, gcy = 0; for (const w of P.walls) { gcx += w.a.x + w.b.x; gcy += w.a.y + w.b.y; } gcx /= (2 * P.walls.length || 1); gcy /= (2 * P.walls.length || 1);
   if (o.dims) for (const w of P.walls) {
     const L = wallLen(w); if (L * v.scale < 45) continue; const d = wallDir(w); const n = { x: -d.y, y: d.x };
+    if (wallArc(w)) { const m = wallMid(w); const sg = Math.sign(w.curve || 1); const off = w.thickness / 2 + 14 / v.scale; const s2 = toS({ x: m.x - d.y * sg * off, y: m.y + d.x * sg * off }); let ang = Math.atan2(d.y, d.x); if (ang > Math.PI / 2) ang -= Math.PI; if (ang < -Math.PI / 2) ang += Math.PI; label(c, s2.x, s2.y, '⌒ ' + fmtLen(wallTrueLen(w), { short: v.scale < 25 }), '#212529', 11, ang); continue; }
     if (((w.a.x + w.b.x) / 2 - gcx) * n.x + ((w.a.y + w.b.y) / 2 - gcy) * n.y < 0) { n.x = -n.x; n.y = -n.y; }
     const off = w.thickness / 2 + 14 / v.scale; const m = { x: (w.a.x + w.b.x) / 2 + n.x * off, y: (w.a.y + w.b.y) / 2 + n.y * off };
     const s = toS(m); let ang = Math.atan2(d.y, d.x); if (ang > Math.PI / 2) ang -= Math.PI; if (ang < -Math.PI / 2) ang += Math.PI;
@@ -666,6 +696,17 @@ export function drawPlan(c: CanvasRenderingContext2D, P0: Project, v: ViewXf, W:
   for (const m of P.measures) { const s = toS({ x: (m.a.x + m.b.x) / 2, y: (m.a.z + m.b.z) / 2 }); const L = Math.hypot(m.b.x - m.a.x, m.b.y - m.a.y, m.b.z - m.a.z); label(c, s.x, s.y - 12, fmtLen(L), '#7048e8', 11); }
 }
 
+/** Where a wall's length label sits (world), or null when it's too short to show one. */
+export function dimPoint(w: Wall, gcx: number, gcy: number, scale: number): Pt | null {
+  const L = wallLen(w); if (L * scale < 45) return null; const d = wallDir(w);
+  if (wallArc(w)) { const m = wallMid(w); const sg = Math.sign(w.curve || 1); const off = w.thickness / 2 + 14 / scale; return { x: m.x - d.y * sg * off, y: m.y + d.x * sg * off }; }
+  const n = { x: -d.y, y: d.x }; if (((w.a.x + w.b.x) / 2 - gcx) * n.x + ((w.a.y + w.b.y) / 2 - gcy) * n.y < 0) { n.x = -n.x; n.y = -n.y; } const off = w.thickness / 2 + 14 / scale; return { x: (w.a.x + w.b.x) / 2 + n.x * off, y: (w.a.y + w.b.y) / 2 + n.y * off };
+}
+/** End handles + the orange curve (bulge) handle in the middle of a selected wall. */
+function wallHandles(c: CanvasRenderingContext2D, w: Wall, px: number) {
+  for (const q of [w.a, w.b]) { c.fillStyle = '#fff'; c.strokeStyle = '#1c7ed6'; c.lineWidth = 2 * px; c.beginPath(); c.arc(q.x, q.y, 7 * px, 0, 7); c.fill(); c.stroke(); }
+  const m = wallMid(w); const r = 7 * px; c.fillStyle = '#fff4e6'; c.strokeStyle = '#e8590c'; c.lineWidth = 2 * px; c.beginPath(); c.moveTo(m.x, m.y - r); c.lineTo(m.x + r, m.y); c.lineTo(m.x, m.y + r); c.lineTo(m.x - r, m.y); c.closePath(); c.fill(); c.stroke();
+}
 /** Find smallest enclosing polygon formed by wall centerlines around point p. */
 export function findEnclosure(P: Project, p: Pt): Pt[] | null {
   // Build planar graph from walls (split walls at junctions where endpoints touch other walls).
@@ -674,6 +715,7 @@ export function findEnclosure(P: Project, p: Pt): Pt[] | null {
   const pts: Pt[] = []; P.walls.forEach(w => pts.push(w.a, w.b));
   const add = (a: Pt, b: Pt) => { const ka = key(a), kb = key(b); if (ka === kb) return; nodes.set(ka, a); nodes.set(kb, b); if (!adj.has(ka)) adj.set(ka, new Set()); if (!adj.has(kb)) adj.set(kb, new Set()); adj.get(ka)!.add(kb); adj.get(kb)!.add(ka); };
   for (const w of P.walls) {
+    if (wallArc(w)) { const ap = wallPts(w, 16); for (let i = 0; i < ap.length - 1; i++) add(ap[i], ap[i + 1]); continue; }
     const L = wallLen(w); const cuts = [0, L];
     for (const q of pts) { const pr = projectOnSeg(q, w.a, w.b); if (pr.d < 0.01 && pr.t > 0.01 && pr.t < L - 0.01) cuts.push(pr.t); }
     cuts.sort((a, b) => a - b); for (let i = 0; i < cuts.length - 1; i++) add(pointOnWall(w, cuts[i]), pointOnWall(w, cuts[i + 1]));

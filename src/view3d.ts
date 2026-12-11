@@ -8,7 +8,7 @@ import { netOf, worldRings, localRings, isSurfaceObj } from './layers';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { loadScanObject } from './importers';
 import { CAT_BY_KEY, MATS, syncSizeName } from './catalog';
-import { roomOutline, pointInPoly } from './model';
+import { roomOutline, pointInPoly, wallArc, wallPts } from './model';
 let catalog3d: typeof import('./catalog3d') | null = null; let catalogLoading = false;
 import { type Underlay, assetImage } from './plan';
 
@@ -22,7 +22,7 @@ export class View3D {
   controls: OrbitControls; labels: CSS2DRenderer;
   model = new THREE.Group(); handles = new THREE.Group(); scanHolder = new THREE.Group(); scanObj: THREE.Object3D | null = null; scanKey = ''; marks = new THREE.Group();
   mode: Mode3D = 'orbit'; lowWalls = false; tool: Tool3D = 'select'; active = false; showCeilings = false; showDims = true; cutScan = false; showHeaders = true; presenting = false; showRoof = false;
-  private ray = new THREE.Raycaster(); needsBuild = true; private pendA: THREE.Vector3 | null = null;
+  ray = new THREE.Raycaster(); needsBuild = true; private pendA: THREE.Vector3 | null = null;
   // walk state
   private yaw = 0; private pitch = 0; private keys = new Set<string>(); private joy = { x: 0, y: 0 }; private lastT = 0;
   private drag: any = null;
@@ -82,8 +82,9 @@ export class View3D {
     disposeGroup(this.model); this.model.clear();
     const wallMat = new THREE.MeshStandardMaterial({ color: '#f4f1ea', roughness: 0.85 });
     const wallMats = new Map<string, THREE.Material>(); const wm = (c: string) => { if (!wallMats.has(c)) { const m = wallMat.clone(); (m as any).color.set(c); wallMats.set(c, m); } return wallMats.get(c)!; };
-    for (const w of P.walls) { const ww = this.lowWalls && this.mode === 'orbit' ? { ...w, height: Math.min(w.height, 1.0) } : w; const wg = buildWall(P, ww as Wall, wm(w.color || '#f4f1ea'), this.showHeaders && this.mode === 'orbit' && !this.presenting); wg.userData.wallGroup = true; if (this.dollhouse) { const L = wallLen(w), d = wallDir(w); const cap = new THREE.Mesh(new THREE.BoxGeometry(L + w.thickness, 0.012, w.thickness + 0.004), CAP_MAT); cap.position.set((w.a.x + w.b.x) / 2, ww.height + 0.006, (w.a.y + w.b.y) / 2); cap.rotation.y = -Math.atan2(d.y, d.x); cap.userData = { kind: 'wall', id: w.id }; wg.add(cap); } this.model.add(wg); }
+    for (const w of P.walls) { const ww = this.lowWalls && this.mode === 'orbit' ? { ...w, height: Math.min(w.height, 1.0) } : w; if (wallArc(w)) { const cg = buildCurvedWall(ww as Wall, wm(w.color || '#f4f1ea'), this.dollhouse); cg.userData.wallGroup = true; this.model.add(cg); continue; } const wg = buildWall(P, ww as Wall, wm(w.color || '#f4f1ea'), this.showHeaders && this.mode === 'orbit' && !this.presenting); wg.userData.wallGroup = true; if (this.dollhouse) { const L = wallLen(w), d = wallDir(w); const cap = new THREE.Mesh(new THREE.BoxGeometry(L + w.thickness, 0.012, w.thickness + 0.004), CAP_MAT); cap.position.set((w.a.x + w.b.x) / 2, ww.height + 0.006, (w.a.y + w.b.y) / 2); cap.rotation.y = -Math.atan2(d.y, d.x); cap.userData = { kind: 'wall', id: w.id }; wg.add(cap); } this.model.add(wg); }
     this.walkSegs = walkSegments(P);
+    if (P.mockups?.length && !P.mockHidden) this.model.add(buildMockups(P.mockups));
     // pool screen cages on areas
     if (P.rooms.some(r => (r as any).cage && !r.hidden)) { if (cage3d) { for (const r of P.rooms) if ((r as any).cage && !r.hidden) { try { const g = cage3d.buildCage(r); if (g) this.model.add(g); } catch (e) { console.warn('cage', e); } } }
       else if (!cageLoading) { cageLoading = true; import('./cage3d').then(m => { cage3d = m; this.needsBuild = true; }); } }
@@ -249,10 +250,13 @@ export class View3D {
   }
 
   // ------------- picking / tools -------------
-  private ndc(e: PointerEvent) { const r = this.renderer.domElement.getBoundingClientRect(); return new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1); }
+  ndc(e: PointerEvent) { const r = this.renderer.domElement.getBoundingClientRect(); return new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1); }
   pick(e: PointerEvent, targets: THREE.Object3D[]) { this.ray.setFromCamera(this.ndc(e), this.camera); (this.ray.params as any).Points = { threshold: 0.03 }; return this.ray.intersectObjects(targets, true).filter(h => h.object.visible && (h.object as any).isMesh || (h.object as any).isPoints); }
   private pointers = new Map<number, any>();
+  /** ✏️ 3D mockup drawing (set by mockup.ts while the tool is on) */
+  mock: { down(e: PointerEvent): boolean; move(e: PointerEvent): boolean; up(e: PointerEvent): boolean } | null = null;
   onDown(e: PointerEvent) {
+    if (this.mock && this.mode === 'orbit' && e.button === 0 && this.pointers.size === 0 && this.mock.down(e)) { this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t: performance.now(), mock: true }); this.controls.enabled = false; this.renderer.domElement.setPointerCapture(e.pointerId); return; }
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t: performance.now() });
     if (this.pointers.size > 1) { this.cancelDrag(); return; }
     if (this.mode === 'walk') { this.renderer.domElement.setPointerCapture(e.pointerId); return; }
@@ -279,6 +283,7 @@ export class View3D {
   dolly(f: number) { const t = this.controls.target; this.camera.position.sub(t).multiplyScalar(1 / f).add(t); this.controls.update(); }
   cancelDrag() { if (this.drag?.started) store.end(); this.drag = null; this.controls.enabled = this.mode === 'orbit'; }
   onMove(e: PointerEvent) {
+    if (this.pointers.get(e.pointerId)?.mock) { this.mock?.move(e); return; }
     const pt = this.pointers.get(e.pointerId); if (!pt) return; const dx = e.clientX - pt.x, dy = e.clientY - pt.y; pt.x = e.clientX; pt.y = e.clientY;
     if (this.mode === 'walk') { this.yaw -= dx * 0.005; this.pitch = Math.max(-1.3, Math.min(1.3, this.pitch - dy * 0.005)); return; }
     if (!this.drag) return;
@@ -300,6 +305,7 @@ export class View3D {
     store.emit('live');
   }
   onUp(e: PointerEvent) {
+    if (this.pointers.get(e.pointerId)?.mock) { this.pointers.delete(e.pointerId); this.mock?.up(e); this.controls.enabled = this.mode === 'orbit'; return; }
     const pt = this.pointers.get(e.pointerId); this.pointers.delete(e.pointerId);
     if (this.drag) { const moved = this.drag.started; this.cancelDrag(); if (moved) return; }
     if (!pt) return;
@@ -408,7 +414,28 @@ function contactMat() {
 }
 /** Solid wall pieces for walk collision (doors, sliders and openings are gaps; windows are solid). */
 export function walkSegments(P: Project) { const out: { ax: number; ay: number; bx: number; by: number; r: number }[] = [];
-  for (const w of P.walls) { if (w.hidden) continue; const L = wallLen(w); if (L < 0.05) continue; const d = wallDir(w); const gaps = wallOpenings(P, w).filter(o => o.kind !== 'window' && !o.hidden && o.sill < 0.3).map(o => [o.t - o.width / 2, o.t + o.width / 2]);
+  for (const w of P.walls) { if (w.hidden) continue; if (wallArc(w)) { const q = wallPts(w, 20); for (let i = 0; i < q.length - 1; i++) out.push({ ax: q[i].x, ay: q[i].y, bx: q[i + 1].x, by: q[i + 1].y, r: w.thickness / 2 }); continue; } const L = wallLen(w); if (L < 0.05) continue; const d = wallDir(w); const gaps = wallOpenings(P, w).filter(o => o.kind !== 'window' && !o.hidden && o.sill < 0.3).map(o => [o.t - o.width / 2, o.t + o.width / 2]);
     let s0 = 0; const push = (a: number, b: number) => { if (b - a > 0.02) out.push({ ax: w.a.x + d.x * a, ay: w.a.y + d.y * a, bx: w.a.x + d.x * b, by: w.a.y + d.y * b, r: w.thickness / 2 }); };
     for (const [a, b] of gaps.sort((p, q) => p[0] - q[0])) { push(s0, a); s0 = Math.max(s0, b); } push(s0, L); }
   return out; }
+
+/** Curved wall: short straight pieces along the arc (slightly overlapped so the outside face stays sealed); white cap in Dollhouse. */
+function buildCurvedWall(w: Wall, mat: THREE.Material, dollhouse: boolean): THREE.Group {
+  const g = new THREE.Group(); const A = wallArc(w)!; const n = Math.max(12, Math.min(48, Math.round(Math.abs(A.sweep) * 18))); const q = wallPts(w, n); const ov = w.thickness * Math.abs(A.sweep) / n;
+  for (let i = 0; i < q.length - 1; i++) { const a = q[i], b = q[i + 1]; const L = Math.hypot(b.x - a.x, b.y - a.y) + ov; const ang = Math.atan2(b.y - a.y, b.x - a.x);
+    const m = new THREE.Mesh(new THREE.BoxGeometry(L, w.height, w.thickness), mat); m.position.set((a.x + b.x) / 2, w.height / 2, (a.y + b.y) / 2); m.rotation.y = -ang; m.castShadow = m.receiveShadow = true; m.userData = { kind: 'wall', id: w.id }; g.add(m);
+    if (dollhouse) { const cap = new THREE.Mesh(new THREE.BoxGeometry(L, 0.012, w.thickness + 0.004), CAP_MAT); cap.position.set((a.x + b.x) / 2, w.height + 0.006, (a.y + b.y) / 2); cap.rotation.y = -ang; cap.userData = { kind: 'wall', id: w.id }; g.add(cap); } }
+  return g;
+}
+
+/** Mockup ink as flat ribbons lying on the surface (works on every GPU: no wide GL lines). */
+export function mockRibbon(m: { color: string; size: number; kind: string; pts: [number, number, number][]; n: [number, number, number] }): THREE.Mesh | null {
+  const P = m.pts.map(q => new THREE.Vector3(q[0], q[1], q[2])); if (m.kind === 'rect' && P.length === 4) P.push(P[0].clone()); if (P.length < 2) return null;
+  const N = new THREE.Vector3(...m.n).normalize(); const hw = m.size / 2; const pos: number[] = [], idx: number[] = [];
+  for (let i = 0; i < P.length; i++) { const t = (i < P.length - 1 ? P[i + 1].clone().sub(P[i]) : P[i].clone().sub(P[i - 1])); if (i > 0 && i < P.length - 1) t.add(P[i].clone().sub(P[i - 1])); t.normalize(); const sd = new THREE.Vector3().crossVectors(N, t).normalize().multiplyScalar(hw);
+    const ext = m.kind !== 'free' && (i === 0 || i === P.length - 1) ? t.clone().multiplyScalar(i === 0 ? -hw : hw) : new THREE.Vector3(); const q = P[i].clone().add(ext);
+    pos.push(q.x + sd.x, q.y + sd.y, q.z + sd.z, q.x - sd.x, q.y - sd.y, q.z - sd.z); if (i) { const k = 2 * i; idx.push(k - 2, k - 1, k, k - 1, k + 1, k); } }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
+  const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: m.color, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })); mesh.userData = { mockup: true, contact: true }; mesh.raycast = () => {}; return mesh;
+}
+function buildMockups(list: any[]) { const g = new THREE.Group(); g.name = 'mockups'; g.userData.mockups = true; for (const m of list) { const r = mockRibbon(m); if (r) g.add(r); } return g; }

@@ -1,4 +1,4 @@
-import { store, objCorners, polyArea, polyPerimeter, wallLen, roomOutline } from './model';
+import { store, objCorners, polyArea, polyPerimeter, wallLen, wallTrueLen, roomOutline } from './model';
 import { drawPlan, ViewXf, Underlay } from './plan';
 import { fmtLen, fmtArea, getUnits } from './units';
 
@@ -57,7 +57,7 @@ export async function exportPDF(underlay: Underlay | null, withBackground: boole
   const cnt: Record<string, number> = {};
   for (const o of P.openings) { const k = `${o.kind} ${fmtLen(o.width, { short: true })} x ${fmtLen(o.height, { short: true })}${o.kind === 'window' ? ' sill ' + fmtLen(o.sill, { short: true }) : ''}`; cnt[k] = (cnt[k] || 0) + 1; }
   for (const [k, n] of Object.entries(cnt)) { y += 16; doc.text(`${n} x ${k}`, 36, y); if (y > PH - 60) { doc.addPage(); y = 40; } }
-  const wallTotal = P.walls.reduce((s, w) => s + wallLen(w), 0);
+  const wallTotal = P.walls.reduce((s, w) => s + wallTrueLen(w), 0);
   y += 26; doc.text(`Walls: ${P.walls.length}  ·  total length ${fmtLen(wallTotal, { short: true })}  ·  units ${getUnits()}`, 36, y);
   if (P.notes) { y += 26; doc.setFont('helvetica', 'bold'); doc.text('Notes', 36, y); doc.setFont('helvetica', 'normal'); doc.text(doc.splitTextToSize(P.notes, PW - 72), 36, y + 16); }
   // estimate + good/better/best + approval

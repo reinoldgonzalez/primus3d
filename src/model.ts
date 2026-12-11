@@ -3,7 +3,7 @@ import { CAT_BY_KEY, MATS } from './catalog';
 
 export interface Pt { x: number; y: number }
 export interface V3 { x: number; y: number; z: number }
-export interface Wall { id: string; a: Pt; b: Pt; thickness: number; height: number; color: string; hidden?: boolean }
+export interface Wall { id: string; a: Pt; b: Pt; thickness: number; height: number; color: string; hidden?: boolean; /** curved wall: signed bulge (sagitta, m) at the chord middle, + = to the left of a→b; 0 / missing = straight */ curve?: number }
 export type OpeningKind = 'door' | 'window' | 'opening' | 'slider';
 export interface Opening { id: string; kind: OpeningKind; style?: string; wallId: string; t: number; width: number; height: number; sill: number; flip: boolean; hingeRight: boolean; hidden?: boolean; /** header over the opening (HEADERS key) */ header?: string }
 export interface Room { id: string; name: string; pts: Pt[]; floor: string; ceilingHeight: number; showCeiling: boolean; outdoor?: boolean; smooth?: boolean; curb?: boolean; thickness?: number; hidden?: boolean }
@@ -14,9 +14,11 @@ export interface ScanRef { assetId: string; name: string; format: string; scale:
 export interface PhotoItem { id: string; kind: string; x: number; y: number; s: number; flip?: boolean; pts?: { x: number; y: number }[]; mat?: string }
 export interface PhotoDesign { id: string; assetId: string; name: string; wpx: number; hpx: number; horizon: number; items: PhotoItem[]; ref?: { pts: { x: number; y: number }[]; w: number; h: number }; meas?: { a: { x: number; y: number }; b: { x: number; y: number } }[] }
 export interface Defaults { wallHeight: number; wallThickness: number; doorW: number; doorH: number; winW: number; winH: number; sill: number; ceiling: number }
+export interface Mockup { id: string; color: string; size: number; kind: 'free' | 'line' | 'rect'; pts: [number, number, number][]; n: [number, number, number] }
 export interface Project {
   id: string; name: string; client: string; address: string; notes: string; units: UnitSystem;
   walls: Wall[]; openings: Opening[]; rooms: Room[]; objects: Obj[]; measures: Measure[];
+  /** 3D freehand mockup ink stuck on walls / floors (world meters; y up) */ mockups?: Mockup[]; mockHidden?: boolean;
   background: Background | null; scan: ScanRef | null; defaults: Defaults; prices: Record<string, number>; markup: number; photos: PhotoDesign[]; created: number; updated: number; version: number;
   lot?: Pt[] | null; geo?: { lat: number; lon: number; address: string; parcel?: string; source?: string } | null;
   lineCfg?: Record<string, { waste?: number; markup?: number }>; /** labor $ per unit for this job (overrides the price book) */ labor?: Record<string, number>; tcfg?: Partial<TakeoffCfg>; options?: ProposalOption[];
@@ -145,6 +147,21 @@ export const wallLen = (w: Wall) => dist(w.a, w.b);
 export const wallAngle = (w: Wall) => Math.atan2(w.b.y - w.a.y, w.b.x - w.a.x);
 export function wallDir(w: Wall): Pt { const L = wallLen(w) || 1; return { x: (w.b.x - w.a.x) / L, y: (w.b.y - w.a.y) / L }; }
 export function pointOnWall(w: Wall, t: number): Pt { const d = wallDir(w); return { x: w.a.x + d.x * t, y: w.a.y + d.y * t }; }
+/** Curved wall geometry (null when straight): circle center, radius, start angle, signed sweep. */
+export function wallArc(w: Wall): { c: Pt; R: number; a0: number; sweep: number } | null {
+  const s = w.curve || 0; const L = wallLen(w); if (Math.abs(s) < 0.01 || L < 0.05) return null; const d = wallDir(w), n = { x: -d.y, y: d.x }; const m = { x: (w.a.x + w.b.x) / 2, y: (w.a.y + w.b.y) / 2 };
+  const R = (L * L / 4 + s * s) / (2 * Math.abs(s)); const top = { x: m.x + n.x * s, y: m.y + n.y * s }; const sg = Math.sign(s); const c = { x: top.x - n.x * sg * R, y: top.y - n.y * sg * R };
+  const half = 2 * Math.atan(2 * Math.abs(s) / L); const a0 = Math.atan2(w.a.y - c.y, w.a.x - c.x); let sweep = 2 * half; const tm = a0 + sweep / 2; if (Math.hypot(c.x + R * Math.cos(tm) - top.x, c.y + R * Math.sin(tm) - top.y) > Math.hypot(c.x + R * Math.cos(a0 - sweep / 2) - top.x, c.y + R * Math.sin(a0 - sweep / 2) - top.y)) sweep = -sweep;
+  return { c, R, a0, sweep };
+}
+/** Points along the wall centerline (2 for straight walls, n+1 along an arc). */
+export function wallPts(w: Wall, n = 24): Pt[] { const A = wallArc(w); if (!A) return [w.a, w.b]; const out: Pt[] = []; for (let k = 0; k <= n; k++) { const t = A.a0 + A.sweep * k / n; out.push(k === 0 ? { ...w.a } : k === n ? { ...w.b } : { x: A.c.x + A.R * Math.cos(t), y: A.c.y + A.R * Math.sin(t) }); } return out; }
+/** True length along the wall (arc length for curved walls). */
+export function wallTrueLen(w: Wall) { const A = wallArc(w); return A ? A.R * Math.abs(A.sweep) : wallLen(w); }
+/** Distance from p to the wall centerline (curve aware). */
+export function distToWall(p: Pt, w: Wall) { const P = wallPts(w, 32); let d = Infinity; for (let i = 0; i < P.length - 1; i++) d = Math.min(d, projectOnSeg(p, P[i], P[i + 1]).d); return d; }
+/** Middle of the wall centerline (top of the arc for curved walls). */
+export function wallMid(w: Wall): Pt { const d = wallDir(w); const s = w.curve || 0; return { x: (w.a.x + w.b.x) / 2 - d.y * s, y: (w.a.y + w.b.y) / 2 + d.x * s }; }
 export function projectOnSeg(p: Pt, a: Pt, b: Pt) {
   const dx = b.x - a.x, dy = b.y - a.y; const L2 = dx * dx + dy * dy || 1e-9;
   let u = ((p.x - a.x) * dx + (p.y - a.y) * dy) / L2; const uc = Math.max(0, Math.min(1, u));

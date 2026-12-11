@@ -271,3 +271,22 @@ body:has(#viewerbar) #presbar .pacts, body:has(#viewerbar) #presbar .tiers { dis
   #presbar .prow > span { display: none; }
   #presbar .btn { min-width: 40px; min-height: 40px; }
 }
+
+/* ✏️ Sketch */
+#sketchbar { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 26; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center; background: #ffffffee; border-radius: 14px; box-shadow: 0 4px 18px #0003; padding: 6px 10px; max-width: min(96vw, 760px); }
+#sketchbar .pt { font-weight: 700; } #sketchbar .chip { min-height: 36px; }
+#sketchchip { position: absolute; bottom: calc(16px + var(--sb, 0px)); left: 50%; transform: translateX(-50%); z-index: 27; display: flex; align-items: center; gap: 6px; background: #212529ee; color: #fff; border-radius: 999px; padding: 6px 8px 6px 14px; box-shadow: 0 6px 20px #0004; white-space: nowrap; }
+#sketchchip .chip { background: #fff; color: #212529; min-height: 34px; }
+#leneditor { position: absolute; z-index: 40; background: #fff; border-radius: 14px; box-shadow: 0 10px 34px #0004; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; width: 250px; }
+#leneditor.center { left: 50%; top: 30%; transform: translateX(-50%); }
+#leneditor .inp { font-size: 20px; font-weight: 700; height: 44px; } #leneditor .inp.bad { border-color: #e03131; } #leneditor .row { display: flex; gap: 8px; justify-content: flex-end; }
+@media (max-width: 700px) { #sketchbar { top: 6px; gap: 4px; padding: 4px 6px; } #sketchbar .chip { padding: 0 8px; font-size: 13px; } }
+
+/* ✏️ 3D mockup bar */
+#mockbar { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 26; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center; background: #ffffffee; border-radius: 14px; box-shadow: 0 4px 18px #0003; padding: 6px 10px; max-width: min(96vw, 820px); }
+#mockbar .pt { font-weight: 700; } #mockbar .sws { display: flex; gap: 4px; } #mockbar .swb { width: 30px; height: 30px; border-radius: 50%; border: 2px solid #0002; }
+#mockbar .swb.on { outline: 3px solid #e8590c; outline-offset: 1px; } #mockbar .chip { min-height: 34px; }
+@media (max-width: 700px) { #mockbar { top: 6px; gap: 4px; padding: 4px 6px; } #mockbar .chip { padding: 0 8px; font-size: 13px; } #mockbar .swb { width: 26px; height: 26px; } }
+
+/* sketch / mockup bars replace the top hint */
+#stage:has(#sketchbar) #hint, #stage:has(#mockbar) #hint { display: none; }

@@ -1,4 +1,4 @@
-import { store, polyArea, polyPerimeter, wallLen, roomOutline, FLOORS, Project, TCFG_DEFAULTS, TakeoffCfg, DEFAULT_OPTIONS } from './model';
+import { store, polyArea, polyPerimeter, wallLen, wallTrueLen, roomOutline, FLOORS, Project, TCFG_DEFAULTS, TakeoffCfg, DEFAULT_OPTIONS } from './model';
 import { CAT_BY_KEY, OPENINGS, MATS, HEADER_BY_KEY, headerLen } from './catalog';
 import { FT, IN } from './units';
 import { poolOutline, offsetOutline } from './outline';
@@ -42,7 +42,7 @@ function liveTakeoff(P: Project) {
   };
   const cy = (sf: number, inches: number) => sf * inches / 12 / CUYD;
   let wallLf = 0, wallSf = 0;
-  for (const w of P.walls) { const L = wallLen(w); wallLf += L / FT; let a = L * w.height; for (const o of P.openings) if (o.wallId === w.id) a -= o.width * o.height; wallSf += a / SQFT; }
+  for (const w of P.walls) { const L = wallTrueLen(w); wallLf += L / FT; let a = L * w.height; for (const o of P.openings) if (o.wallId === w.id) a -= o.width * o.height; wallSf += a / SQFT; }
   add('walls', 'Wall framing (length)', wallLf, 'lf'); add('drywall', 'Wall surface, both sides (drywall/paint)', wallSf * 2, 'sq ft');
   let floorSf = 0, outdoorSf = 0, curbLf = 0, imperviousSf = 0;
   const hardscape = (mat: string, A: number, perim: number, label: string) => {
@@ -63,7 +63,7 @@ function liveTakeoff(P: Project) {
   // pool, spa and equipment pad sit IN the deck: the deck is bought for what is left
   const inPoly = (p: { x: number; y: number }, L: { x: number; y: number }[]) => { let c = false; for (let i = 0, j = L.length - 1; i < L.length; j = i++) { const a = L[i], b = L[j]; if ((a.y > p.y) !== (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) c = !c; } return c; };
   const NET = netOf(P); // flat surfaces layered: what a higher item covers is cut out of the lower one
-  let wallFoot = 0; for (const w of P.walls) wallFoot += wallLen(w) * w.thickness / SQFT;
+  let wallFoot = 0; for (const w of P.walls) wallFoot += wallTrueLen(w) * w.thickness / SQFT;
   for (const r of P.rooms) {
     const ol = roomOutline(r); let A = polyArea(ol) / SQFT; let per = polyPerimeter(ol) / FT; const nr = r.outdoor ? NET.get(r.id) : undefined; if (nr) { A = nr.area / SQFT; per = nr.perim / FT; } const mat = FLOORS[r.floor]?.label || r.floor;
     if (r.outdoor) { outdoorSf += A; hardscape(r.floor, A, per, `${mat} (outdoor)`); }
