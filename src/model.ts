@@ -3,7 +3,8 @@ import { CAT_BY_KEY, MATS } from './catalog';
 
 export interface Pt { x: number; y: number }
 export interface V3 { x: number; y: number; z: number }
-export interface Wall { id: string; a: Pt; b: Pt; thickness: number; height: number; color: string; hidden?: boolean; /** curved wall: signed bulge (sagitta, m) at the chord middle, + = to the left of a→b; 0 / missing = straight */ curve?: number }
+export interface Wall { id: string; a: Pt; b: Pt; thickness: number; height: number; color: string; hidden?: boolean; /** curved wall: signed bulge (sagitta, m) at the chord middle, + = to the left of a→b; 0 / missing = straight */ curve?: number;
+  /** per-side finish (PATTERNS key; missing = paint in `color`). Inside = the side facing a room. */ insideFinish?: string; outsideFinish?: string }
 export type OpeningKind = 'door' | 'window' | 'opening' | 'slider';
 export interface Opening { id: string; kind: OpeningKind; style?: string; wallId: string; t: number; width: number; height: number; sill: number; flip: boolean; hingeRight: boolean; hidden?: boolean; /** header over the opening (HEADERS key) */ header?: string }
 export interface Room { id: string; name: string; pts: Pt[]; floor: string; ceilingHeight: number; showCeiling: boolean; outdoor?: boolean; smooth?: boolean; curb?: boolean; thickness?: number; hidden?: boolean }
@@ -62,6 +63,12 @@ export const FLOORS: Record<string, { label: string; color: string }> = {
   soil: { label: 'Topsoil / fill', color: '#5a4636' },
   travertine: { label: 'Travertine', color: '#e3d5bd' },
   stamped: { label: 'Stamped concrete', color: '#a98f7a' },
+  herringbone: { label: 'Herringbone wood', color: '#b98a5a' },
+  plankoak: { label: 'Wide-plank oak', color: '#c39a6b' },
+  tilestraight: { label: 'Straight tile 24"', color: '#e6e1d8' },
+  tileoffset: { label: 'Offset tile 12x24', color: '#d9d5cc' },
+  diagonal: { label: 'Diagonal tile', color: '#e7e1d6' },
+  travpav: { label: 'Travertine pavers (French)', color: '#e6d8bf' },
 };
 
 export const OBJECT_PRESETS = CAT_BY_KEY;

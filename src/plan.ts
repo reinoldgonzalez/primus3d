@@ -1,4 +1,11 @@
 import * as SK from './sketch';
+import { drawChainDims, drawNorth } from './dims';
+import { PATTERNS, patternTex } from './patterns';
+/** 2D plan floor texture overlays (subtle, real scale). */
+const FLOOR_PAT: Record<string, string> = { tile: 'tilestraight', wood: 'plankoak', lvp: 'plankoak', darkwood: 'plankoak', graytile: 'tileoffset', marble: 'tilestraight', pavers: 'travpav', travertine: 'travpav' };
+const patCache = new WeakMap<CanvasRenderingContext2D, Map<string, CanvasPattern | null>>();
+function floorPattern(c: CanvasRenderingContext2D, key: string): CanvasPattern | null { let m = patCache.get(c); if (!m) { m = new Map(); patCache.set(c, m); } if (m.has(key)) return m.get(key)!; const t = patternTex(key); let p: CanvasPattern | null = null;
+  try { p = c.createPattern(t!.image as HTMLCanvasElement, 'repeat'); const k = PATTERNS[key].tile / 512; p?.setTransform(new DOMMatrix([k, 0, 0, k, 0, 0])); } catch { p = null; } m.set(key, p); return p; }
 import { roomOutline, wallArc, wallPts, wallTrueLen, distToWall, wallMid } from './model';
 import { drawSite } from './site';
 import { placeLabel, labelsReset } from './labels';
@@ -446,7 +453,7 @@ export class PlanView {
     const c = this.ctx; const dpr = this.canvas.width / (this.w || 1);
     c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, this.w, this.h);
     c.fillStyle = '#fbfaf7'; c.fillRect(0, 0, this.w, this.h);
-    drawPlan(c, store.p, this.v, this.w, this.h, { review: this.review, grid: true, dims: this.showDims, sel: store.sel, underlay: this.scanUnderlay, redraw: () => this.redraw(), handles: true });
+    drawPlan(c, store.p, this.v, this.w, this.h, { chain: true, review: this.review, grid: true, dims: this.showDims, sel: store.sel, underlay: this.scanUnderlay, redraw: () => this.redraw(), handles: true });
     // drafts
     c.save(); this.applyXf(c);
     const px = 1 / this.v.scale;
@@ -477,6 +484,7 @@ export class PlanView {
     if (this.hover && this.tool === 'select' && !this.drag) this.drawHover(c);
     // scale bar
     drawScaleBar(c, this.v, this.w, this.h);
+    if (store.p.walls.length) drawNorth(c, this.w, (store.p as any).northDeg || 0, this.w < 760 ? 70 : 54);
   }
   private drawHover(c: CanvasRenderingContext2D) {
     const hv = this.hover!; const P = visibleProject(store.p); const px = 1 / this.v.scale; const col = this.eraser ? '#e03131' : '#1c7ed6';
@@ -508,7 +516,7 @@ function drawScaleBar(c: CanvasRenderingContext2D, v: ViewXf, w: number, h: numb
 let roofLoadingPlan = false;
 const netPath = (c: CanvasRenderingContext2D, n: Net) => { c.beginPath(); for (const poly of n.mp) for (const r of poly) { r.forEach((q, i) => i ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1])); c.closePath(); } };
 const netCenter = (n: Net) => { let best: Net['mp'][0] | null = null, ba = -1; for (const poly of n.mp) { const r = poly[0]; let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (const q of r) { x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); y0 = Math.min(y0, q[1]); y1 = Math.max(y1, q[1]); } const a = (x1 - x0) * (y1 - y0); if (a > ba) { ba = a; best = poly; } } if (!best) return null; const bb = (r: [number, number][]) => { let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (const q of r) { x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); y0 = Math.min(y0, q[1]); y1 = Math.max(y1, q[1]); } return { x0, x1, y0, y1 }; }; const o = bb(best[0]); const c = { x: (o.x0 + o.x1) / 2, y: (o.y0 + o.y1) / 2 }; for (const h of best.slice(1)) { const b = bb(h); if (c.x > b.x0 && c.x < b.x1 && c.y > b.y0 && c.y < b.y1) return { x: c.x, y: (o.y0 + b.y0) / 2 }; } let x = 0, y = 0; for (const q of best[0]) { x += q[0]; y += q[1]; } return { x: x / best[0].length, y: y / best[0].length }; };
-export interface DrawOpts { roof?: boolean; review?: boolean; grid: boolean; dims: boolean; sel: Selection | null; underlay?: Underlay | null; redraw?: () => void; handles?: boolean; print?: boolean; bg?: boolean }
+export interface DrawOpts { chain?: boolean; roof?: boolean; review?: boolean; grid: boolean; dims: boolean; sel: Selection | null; underlay?: Underlay | null; redraw?: () => void; handles?: boolean; print?: boolean; bg?: boolean }
 
 /** Shared plan renderer (screen + export). */
 export function drawPlan(c: CanvasRenderingContext2D, P0: Project, v: ViewXf, W: number, H: number, o: DrawOpts) { labelsReset();
@@ -543,6 +551,7 @@ export function drawPlan(c: CanvasRenderingContext2D, P0: Project, v: ViewXf, W:
     if (r.pts.length < 3) continue; const col = FLOORS[r.floor]?.color || '#ddd';
     const ol = roomOutline(r); const nr = r.outdoor ? NET.get(r.id) : undefined; if (nr?.cut) netPath(c, nr); else { c.beginPath(); ol.forEach((q, i) => i ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y)); c.closePath(); }
     c.fillStyle = col + (r.outdoor ? 'aa' : '55'); c.fill(nr?.cut ? 'evenodd' : 'nonzero');
+    { const pk = FLOOR_PAT[r.floor] || (PATTERNS[r.floor] ? r.floor : ''); const pt = pk && floorPattern(c, pk); if (pt) { c.save(); c.globalAlpha = r.outdoor ? 0.45 : 0.38; c.fillStyle = pt; c.fill(nr?.cut ? 'evenodd' : 'nonzero'); c.restore(); } }
     if (r.outdoor) { c.strokeStyle = '#00000040'; c.lineWidth = 1 * px; c.stroke(); }
     if (r.curb) { c.strokeStyle = '#bdb6a8'; c.lineWidth = Math.max(0.15, 3 * px); c.stroke(); }
     if (o.sel?.kind === 'room' && o.sel.id === r.id) { c.strokeStyle = '#1971c2'; c.lineWidth = 2.5 * px; c.stroke(); if (o.handles) { if (r.smooth) { c.setLineDash([4 * px, 4 * px]); c.lineWidth = 1 * px; c.beginPath(); r.pts.forEach((q, i) => i ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y)); c.closePath(); c.stroke(); c.setLineDash([]); }
@@ -694,6 +703,7 @@ export function drawPlan(c: CanvasRenderingContext2D, P0: Project, v: ViewXf, W:
       label(c, s.x, s.y, fmtLen(L, { short: v.scale < 25 }), r.outdoor ? '#2b8a3e' : '#1864ab', 10, ang, 'rgba(255,255,255,0.6)'); }
   }
   for (const ob of P.objects) { if (Math.min(ob.w, ob.d) * v.scale < 40) continue; const big = ob.kind === 'cage' || ob.kind === 'pergola'; const off = big ? ob.d / 2 - 0.6 : 0; const nt2 = NET.get(ob.id); if (nt2 && nt2.cut && nt2.area < 1e-3) continue; const ce2 = nt2?.cut && nt2.cuttable ? netCenter(nt2) : null; const s = ce2 ? toS(ce2) : toS({ x: ob.x + Math.sin(ob.rot) * off, y: ob.y - Math.cos(ob.rot) * off }); label(c, s.x, s.y, ob.name, '#333', 10, 0, big ? 'rgba(255,255,255,0.7)' : ''); }
+  if (o.chain && o.dims !== false && (P0 as any).chainDims !== false) drawChainDims(c, P, toS, v.scale, label, !!o.print);
   for (const m of P.measures) { const s = toS({ x: (m.a.x + m.b.x) / 2, y: (m.a.z + m.b.z) / 2 }); const L = Math.hypot(m.b.x - m.a.x, m.b.y - m.a.y, m.b.z - m.a.z); label(c, s.x, s.y - 12, fmtLen(L), '#7048e8', 11); }
 }
 

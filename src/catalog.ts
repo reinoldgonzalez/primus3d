@@ -564,6 +564,41 @@ X('mantel', 'Furniture', 'Fireplace mantel 6\'', f(6), i(10), i(6), '#6b4a32', '
 X('garage-shelf', 'Garage', 'Garage shelving 6\'', f(6), i(24), f(6), '#8a8f94', 'box', '🗄️', { tags: 'garage shelving shelves storage rack' });
 for (const c of CATALOG) { if (c.cat === 'Lighting' || c.cat === 'Outdoor lighting') c.tags = ((c as any).tags || '') + ' light fixture lamp luminaire lighting'; if (c.key === 'l-bookcase') c.tags = ((c as any).tags || '') + ' bookshelf bookshelves shelf shelves library'; }
 
+
+// ---------- Dec 12: more yard + house items (each has its own 3D builder) ----------
+X('agave', 'Trees & shrubs', 'Agave / succulent cluster 3\'', f(3), f(3), f(2.5), '#7fa39a', 'agave', '🌵', { fp: 'circle', tags: 'succulent cactus xeriscape aloe yucca drought' });
+X('boxwood-row', 'Trees & shrubs', 'Boxwood hedge row 12\'', f(12), f(2), f(3), '#355e2b', 'hedgeRow', '🌳', { tags: 'privacy hedge row boxwood clipped green wall' });
+X('olive', 'Trees & shrubs', 'Olive tree 12\'', f(9), f(9), f(12), '#8a9a6b', 'olive', '🫒', { fp: 'circle', tags: 'fruit tree mediterranean' });
+X('lava-bed', 'Ground cover', 'Lava rock bed 4x16', f(16), f(4), i(3), '#7a3b2c', 'rockBed', '🌋', { tags: 'red rock volcanic landscape stone' });
+X('dry-creek', 'Ground cover', 'Dry creek bed 24\'', f(24), f(5), i(10), '#9b948a', 'dryCreek', '🏞️', { tags: 'river rock drainage swale boulders' });
+X('flagstone', 'Patios & paths', 'Flagstone patio pad 12x12', f(12), f(12), i(3), '#b7a58c', 'flagstone', '🪨', { finish: 'stone', tags: 'natural stone pavers patio' });
+X('trav-pad', 'Patios & paths', 'Travertine paver pad 8x8', f(8), f(8), i(2), '#e3d6bf', 'slab', '⬜', { finish: 'stone', tags: 'travertine pavers ivory pad' });
+X('obar-stools', 'Outdoor kitchen & fire', 'Outdoor bar island + 4 stools 8\'', f(8), i(48), i(42), '#c9b9a0', 'barIsland', '🍹', { finish: 'stone', tags: 'outdoor bar island stools counter' });
+X('smoker', 'Outdoor kitchen & fire', 'Offset smoker station 5\'', f(5), i(30), i(52), '#2b2b2b', 'smoker', '🍖', { finish: 'metal', tags: 'bbq barbecue smoker grill station' });
+X('patio-heater', 'Outdoor kitchen & fire', 'Patio heater', i(32), i(32), i(88), '#8a8f94', 'heater', '🔥', { fp: 'circle', finish: 'metal', tags: 'propane mushroom heater' });
+X('koi-pond', 'Pools & spas', 'Rock waterfall / koi pond 10x8', f(10), f(8), f(3), '#8b8378', 'koiPond', '🐟', { tags: 'water feature fish pond waterfall boulders' });
+X('pergola-lights', 'Pergolas & gazebos', 'Pergola with string lights 12x16', f(16), f(12), f(9), '#9a7b5a', 'pergolaLit', '✨', { finish: 'wood', tags: 'pergola cafe bistro string lights' });
+X('cabana-curtain', 'Patio furniture', 'Poolside cabana w/ curtains 9x9', f(9), f(9), f(8), '#e9e3d6', 'cabanaCurtain', '⛱️', { tags: 'cabana daybed curtains resort' });
+X('lounge-set', 'Patio furniture', 'Lounger pair + umbrella', f(7), f(8), f(8), '#f5f5f5', 'loungeSet', '🏖️', { tags: 'chaise loungers umbrella pool set' });
+X('pilings', 'Decks & docks', 'Dock pilings (8)', f(24), f(8), f(9), '#6d5a45', 'pilings', '🪵', { tags: 'dock piles posts marine seawall' });
+X('entry-pillars', 'Fences & gates', 'Entry pillars + iron gate 16\'', f(16), i(24), f(6), '#cfc6b6', 'entryPillars', '🏛️', { finish: 'stone', tags: 'driveway entrance gate columns lights' });
+X('apron-sink', 'Cabinets', 'Farmhouse apron sink base 36"', i(36), i(24), i(36), '#f2efe8', 'apronSink', '🚰', { wallAlign: true, mset: 'cabinet', tags: 'farm sink apron front kitchen' });
+X('bev-center', 'Cabinets', 'Built-in wine bar / beverage center 6\'', f(6), i(24), i(84), '#3d4a57', 'bevCenter', '🍷', { wallAlign: true, tags: 'wine fridge coffee bar beverage dry bar' });
+X('nook', 'Furniture', 'Breakfast nook banquette 6x5', f(6), f(5), i(38), '#e8e2d6', 'nook', '🥐', { wallAlign: true, tags: 'banquette bench booth dining corner' });
+X('media-wall', 'Furniture', 'Media wall built-in + 65" TV 10\'', f(10), i(16), f(8), '#e8e2d6', 'mediaWall', '📺', { wallAlign: true, tags: 'entertainment center tv console built in shelves' });
+X('bookwall', 'Closets & storage', 'Built-in bookshelf wall 8\'', f(8), i(14), f(8), '#f0ece4', 'bookWall', '📚', { wallAlign: true, tags: 'library shelves bookcase built in' });
+X('office-desk', 'Furniture', 'Home office desk setup 5\'', i(60), i(30), i(30), '#8a6a4a', 'officeDesk', '💻', { finish: 'wood', tags: 'office workstation monitor chair' });
+X('bunk', 'Furniture', 'Bunk bed twin/twin', i(42), i(80), i(66), '#e8e2d6', 'bunk', '🛏️', { wallAlign: true, tags: 'kids bunk beds ladder' });
+X('closet-island', 'Closets & storage', 'Walk-in closet island 4x2', f(4), f(2), i(36), '#f0ece4', 'closetIsland', '👔', { tags: 'closet island drawers dresser' });
+X('shower-bench', 'Bathroom', 'Walk-in shower w/ bench + rain head 6x4', f(6), f(4), i(84), '#e8e4dc', 'showerBench', '🚿', { wallAlign: true, tags: 'rain shower head bench curbless tile' });
+X('lit-mirror', 'Bathroom', 'Backlit vanity mirror 48x36', i(48), i(1.5), i(36), '#fff1cf', 'litMirror', '🪞', { elev: i(42), wallAlign: true, tags: 'led mirror lighted vanity' });
+X('towel-warmer', 'Bathroom', 'Towel warmer', i(20), i(4), i(32), '#cfd3d6', 'towelWarmer', '🧖', { elev: i(18), wallAlign: true, finish: 'metal', tags: 'heated towel rack' });
+X('laundry-center', 'Laundry & utility', 'Laundry stack + folding counter 6\'', f(6), i(30), i(84), '#e8e2d6', 'laundryCenter', '🧺', { wallAlign: true, tags: 'folding table hanging rod laundry room' });
+X('lockers', 'Closets & storage', 'Mudroom lockers + bench 6\'', f(6), i(18), i(80), '#3f5b6b', 'lockers', '🎒', { wallAlign: true, tags: 'mud room cubbies hooks drop zone bench' });
+X('ceil-beams', 'Headers & beams', 'Ceiling wood beams (set) 14x12', f(14), f(12), i(8), '#7a5a3a', 'ceilBeams', '🪵', { ceiling: true, finish: 'wood', tags: 'faux beams exposed rustic ceiling' });
+X('shiplap', 'Stairs & structure', 'Shiplap / wainscot accent panel 10\'', f(10), i(0.75), i(42), '#f4f1ea', 'shiplap', '🟫', { wallAlign: true, tags: 'wainscoting board batten accent wall panel' });
+X('barn-door', 'Stairs & structure', 'Sliding barn door 36"', i(38), i(4), i(84), '#8a6a4a', 'barnDoor', '🚪', { wallAlign: true, finish: 'wood', tags: 'barn door slider rustic track' });
+X('can-grid', 'Lighting', 'Recessed light grid 15x15 (9)', f(15), f(15), i(1), '#fffbe6', 'canGrid', '💡', { ceiling: true, tags: 'can lights pot lights layout grid' });
 export const CAT_BY_KEY: Record<string, CatItem> = Object.fromEntries(CATALOG.map(c => [c.key, c]));
 export const OPENING_BY_KEY: Record<string, OpeningItem> = Object.fromEntries(OPENINGS.map(c => [c.key, c]));
 export const CATEGORIES = [...CAT_GROUPS.Indoor, ...CAT_GROUPS.Outdoor];

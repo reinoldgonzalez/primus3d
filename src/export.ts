@@ -17,9 +17,9 @@ export function renderPlanCanvas(W: number, H: number, opts: { withBackground: b
   const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const c = cv.getContext('2d')!;
   c.fillStyle = '#ffffff'; c.fillRect(0, 0, W, H);
   const b = bounds(opts.underlay); const bw = Math.max(b.x1 - b.x0, 0.5), bh = Math.max(b.y1 - b.y0, 0.5);
-  const margin = 80; const scale = Math.min((W - margin * 2) / bw, (H - margin * 2) / bh);
+  const margin = 150; const scale = Math.min((W - margin * 2) / bw, (H - margin * 2) / bh);
   const v: ViewXf = { cx: (b.x0 + b.x1) / 2, cy: (b.y0 + b.y1) / 2, scale };
-  drawPlan(c, store.p, v, W, H, { grid: false, dims: true, sel: null, underlay: opts.withBackground ? opts.underlay : null, handles: false, print: true, bg: opts.withBackground });
+  drawPlan(c, store.p, v, W, H, { chain: true, grid: false, dims: true, sel: null, underlay: opts.withBackground ? opts.underlay : null, handles: false, print: true, bg: opts.withBackground });
   return { canvas: cv, scale };
 }
 
@@ -71,6 +71,7 @@ export async function exportPDF(underlay: Underlay | null, withBackground: boole
     y += 40; doc.line(36, y, 300, y); doc.line(340, y, 520, y); doc.setFontSize(8); doc.text('Customer approval (signature)', 36, y + 11); doc.text('Date', 340, y + 11);
     doc.text('Prices valid 30 days. Final price confirmed after site verification. No payment is collected by this document.', 36, PH - 24);
     addContractPages(doc, { total: T.total, money, biz: B, P }); }
+  try { addFinishAndElevations(doc, P); } catch (e) { console.warn('finish/elevations', e); }
   if (shot3d) { doc.addPage(); doc.setFont('helvetica', 'bold'); doc.setFontSize(16); doc.text('3D view', 36, 40); const im = await loadImg(shot3d); const k = Math.min((PW - 72) / im.width, (PH - 90) / im.height); doc.addImage(shot3d, 'PNG', 36, 56, im.width * k, im.height * k); }
   return doc.output('blob');
 }
@@ -98,6 +99,7 @@ import { netOf } from './layers';
 import { takeoff, options, optionPrice, money, money2 } from './takeoff';
 import { getBiz } from './share';
 import { addContractPages } from './contract';
+import { addFinishAndElevations } from './pro';
 const FTm = 0.3048;
 type Box = { x0: number; y0: number; x1: number; y1: number };
 function boxOf(pts: { x: number; y: number }[], pad = 0): Box { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const q of pts) { x0 = Math.min(x0, q.x); y0 = Math.min(y0, q.y); x1 = Math.max(x1, q.x); y1 = Math.max(y1, q.y); } return { x0: x0 - pad, y0: y0 - pad, x1: x1 + pad, y1: y1 + pad }; }

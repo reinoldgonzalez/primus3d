@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { patternMat, meterUV } from './patterns';
 import { openingParts } from './openings3d';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
@@ -82,7 +83,7 @@ export class View3D {
     disposeGroup(this.model); this.model.clear();
     const wallMat = new THREE.MeshStandardMaterial({ color: '#f4f1ea', roughness: 0.85 });
     const wallMats = new Map<string, THREE.Material>(); const wm = (c: string) => { if (!wallMats.has(c)) { const m = wallMat.clone(); (m as any).color.set(c); wallMats.set(c, m); } return wallMats.get(c)!; };
-    for (const w of P.walls) { const ww = this.lowWalls && this.mode === 'orbit' ? { ...w, height: Math.min(w.height, 1.0) } : w; if (wallArc(w)) { const cg = buildCurvedWall(ww as Wall, wm(w.color || '#f4f1ea'), this.dollhouse); cg.userData.wallGroup = true; this.model.add(cg); continue; } const wg = buildWall(P, ww as Wall, wm(w.color || '#f4f1ea'), this.showHeaders && this.mode === 'orbit' && !this.presenting); wg.userData.wallGroup = true; if (this.dollhouse) { const L = wallLen(w), d = wallDir(w); const cap = new THREE.Mesh(new THREE.BoxGeometry(L + w.thickness, 0.012, w.thickness + 0.004), CAP_MAT); cap.position.set((w.a.x + w.b.x) / 2, ww.height + 0.006, (w.a.y + w.b.y) / 2); cap.rotation.y = -Math.atan2(d.y, d.x); cap.userData = { kind: 'wall', id: w.id }; wg.add(cap); } this.model.add(wg); }
+    for (const w of P.walls) { const ww = this.lowWalls && this.mode === 'orbit' ? { ...w, height: Math.min(w.height, 1.0) } : w; if (wallArc(w)) { const cg = buildCurvedWall(ww as Wall, wm(w.color || '#f4f1ea'), this.dollhouse); cg.userData.wallGroup = true; this.model.add(cg); continue; } const sides = (w.insideFinish || w.outsideFinish) ? sideMats(P, w, wm(w.color || '#f4f1ea')) : null; const wg = buildWall(P, ww as Wall, wm(w.color || '#f4f1ea'), this.showHeaders && this.mode === 'orbit' && !this.presenting, sides); wg.userData.wallGroup = true; if (this.dollhouse) { const L = wallLen(w), d = wallDir(w); const cap = new THREE.Mesh(new THREE.BoxGeometry(L + w.thickness, 0.012, w.thickness + 0.004), CAP_MAT); cap.position.set((w.a.x + w.b.x) / 2, ww.height + 0.006, (w.a.y + w.b.y) / 2); cap.rotation.y = -Math.atan2(d.y, d.x); cap.userData = { kind: 'wall', id: w.id }; wg.add(cap); } this.model.add(wg); }
     this.walkSegs = walkSegments(P);
     if (P.mockups?.length && !P.mockHidden) this.model.add(buildMockups(P.mockups));
     // pool screen cages on areas
@@ -99,7 +100,7 @@ export class View3D {
       if (nr?.cut && nr.mp.length) { const parts = worldRings(nr.mp).filter(q => q.outer.length >= 3).map(q => { const sh = new THREE.Shape(q.outer.map(p => new THREE.Vector2(p.x, -p.y))); for (const hl of q.holes) if (hl.length >= 3) sh.holes.push(new THREE.Path(hl.map(p => new THREE.Vector2(p.x, -p.y)))); return new THREE.ShapeGeometry(sh); }); g = (parts.length > 1 ? mergeGeometries(parts) : parts[0]) || new THREE.ShapeGeometry(new THREE.Shape(outl.map(p => new THREE.Vector2(p.x, -p.y)))); }
       else g = new THREE.ShapeGeometry(new THREE.Shape(outl.map(p => new THREE.Vector2(p.x, -p.y))));
       g.rotateX(-Math.PI / 2);
-      const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: FLOORS[r.floor]?.color || '#ccc', roughness: 0.8, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1 }));
+      const m = new THREE.Mesh(g, patternMat(r.floor, true) || new THREE.MeshStandardMaterial({ color: FLOORS[r.floor]?.color || '#ccc', roughness: 0.8, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1 }));
       m.position.y = 0.002; m.userData = { kind: 'room', id: r.id, floor: r.floor }; this.model.add(m);
       if (r.curb) { const pts = outl.map(p => new THREE.Vector3(p.x, 0.06, p.y)); pts.push(pts[0].clone()); const tube = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0), Math.max(16, pts.length * 3), 0.07, 6, false), new THREE.MeshStandardMaterial({ color: '#cfc9bd', roughness: 0.95 })); tube.userData = { kind: 'room', id: r.id }; this.model.add(tube); }
       if (!r.outdoor && r.showCeiling && !this.dollhouse && (this.showCeilings || this.mode === 'walk')) { const c = new THREE.Mesh(g.clone(), new THREE.MeshStandardMaterial({ color: '#fbfaf6', side: THREE.DoubleSide })); c.position.y = r.ceilingHeight; c.userData = { kind: 'room', id: r.id }; this.model.add(c); }
@@ -384,12 +385,20 @@ export function disposeGroup(g: THREE.Object3D) {
 }
 
 /** Wall mesh with holes for openings, built from boxes (no CSG needed). */
-function buildWall(P: Project, w: Wall, mat: THREE.Material, showHeaders = true): THREE.Group {
+/** [left side (+n), right side] materials for a wall with inside / outside finishes. Inside = the side whose probe point lands in an indoor room. */
+function sideMats(P: Project, w: Wall, paint: THREE.Material): [THREE.Material, THREE.Material] {
+  const d = wallDir(w), n = { x: -d.y, y: d.x }, m = { x: (w.a.x + w.b.x) / 2, y: (w.a.y + w.b.y) / 2 }; const off = w.thickness / 2 + 0.25;
+  const inner = P.rooms.filter(r => !r.outdoor && r.pts.length >= 3).map(r => roomOutline(r)); const isIn = (q: { x: number; y: number }) => inner.some(pl => pointInPoly(q, pl));
+  const L = isIn({ x: m.x + n.x * off, y: m.y + n.y * off }), R = isIn({ x: m.x - n.x * off, y: m.y - n.y * off }); const leftInside = L || !R;
+  const fin = (k?: string) => (k && patternMat(k)) || paint; const inM = fin(w.insideFinish), outM = fin(R && L ? w.insideFinish : w.outsideFinish);
+  return leftInside ? [inM, R ? inM : outM] : [outM, inM];
+}
+function buildWall(P: Project, w: Wall, mat: THREE.Material, showHeaders = true, sides: [THREE.Material, THREE.Material] | null = null): THREE.Group {
   const g = new THREE.Group(); const L = wallLen(w); if (L < 1e-4) return g; const d = wallDir(w); const ang = Math.atan2(d.y, d.x);
   const ext = (pt: any) => P.walls.some(o => o !== w && (dist(o.a, pt) < 1e-3 || dist(o.b, pt) < 1e-3)) ? w.thickness / 2 : 0;
   const ea = ext(w.a), eb = ext(w.b);
   const box = (s0: number, s1: number, y0: number, y1: number) => {
-    if (s1 - s0 < 1e-4 || y1 - y0 < 1e-4) return; const m = new THREE.Mesh(new THREE.BoxGeometry(s1 - s0, y1 - y0, w.thickness), mat);
+    if (s1 - s0 < 1e-4 || y1 - y0 < 1e-4) return; const geo = new THREE.BoxGeometry(s1 - s0, y1 - y0, w.thickness); if (sides) meterUV(geo, (s0 + s1) / 2, (y0 + y1) / 2); const m = new THREE.Mesh(geo, sides ? [mat, mat, mat, mat, sides[0], sides[1]] : mat);
     const c = (s0 + s1) / 2; m.position.set(w.a.x + d.x * c, (y0 + y1) / 2, w.a.y + d.y * c); m.rotation.y = -ang; m.userData = { kind: 'wall', id: w.id }; g.add(m);
   };
   const ops = wallOpenings(P, w); let s = -ea;

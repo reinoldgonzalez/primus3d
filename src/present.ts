@@ -7,11 +7,15 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { CAT_BY_KEY } from './catalog';
 import { store, roomOutline, pointInPoly, wallDir, wallOpenings, polyArea, polyCentroid } from './model';
 import { styleTint } from './styles';
 import { buildSheet, disposeSheet } from './dollhouse';
-export type Mood = 'day' | 'golden' | 'evening';
-export const MOOD_T: Record<Mood, number> = { day: 0.12, golden: 0.5, evening: 0.86 };
+export type Mood = 'day' | 'golden' | 'evening' | 'night';
+export const MOOD_T: Record<Mood, number> = { day: 0.12, golden: 0.5, evening: 0.86, night: 1 };
+/** Placed fixtures that become real lights at dusk / night: [light colour, height factor of the item, reach m] */
+export const FIXTURES: Record<string, [string, number, number]> = { 'path-light': ['#ffd9a0', 0.9, 3.5], bollard: ['#ffd9a0', 0.9, 4], uplight: ['#ffe2b0', 1.2, 6], 'string-lights': ['#ffcf88', 0.85, 6], 'pergola-lights': ['#ffcf88', 0.8, 7], 'pool-light': ['#5fd0ff', 0.5, 5], lantern: ['#ffc27a', 0.7, 4], flood: ['#f4f6ff', 0.9, 9], postlight: ['#ffd9a0', 0.92, 5], chandelier: ['#ffd8a0', 0.3, 6], pendant: ['#ffd8a0', 0.3, 4], can: ['#fff0d8', 0, 4], 'can-grid': ['#fff0d8', 0, 6], sconce: ['#ffd8a0', 0.6, 3], 'entry-pillars': ['#ffc27a', 1, 5], 'patio-heater': ['#ff8a3c', 0.75, 3.5], 'lit-mirror': ['#fff1cf', 0.5, 2.5] };
 
 const BASE = (import.meta as any).env?.BASE_URL || '/';
 // texture size in meters (one picture covers this much ground)
@@ -26,7 +30,8 @@ export class Presenter {
   private mats = new Map<string, THREE.MeshStandardMaterial>(); private water: THREE.MeshPhysicalMaterial | null = null; private lights: THREE.PointLight[] = [];
   private saved: any = null; composer: EffectComposer | null = null; private gtao: GTAOPass | null = null; ao = true; mood: Mood = 'day'; sheet: THREE.Group | null = null;
   private texCache = new Map<string, THREE.Texture>(); private groundMat: THREE.MeshStandardMaterial | null = null; private ro: ResizeObserver | null = null; private sheetKey = '';
-  private ctr = new THREE.Vector3(); private rad = 12; private dusk: THREE.Texture | null = null;
+  private ctr = new THREE.Vector3(); private rad = 12; private dusk: THREE.Texture | null = null; private nightSky: THREE.Texture | null = null;
+  bloom: UnrealBloomPass | null = null; private caustic: THREE.CanvasTexture | null = null; private flowTex: THREE.CanvasTexture | null = null; private glowTex: THREE.CanvasTexture | null = null; private bulbs: { m: THREE.MeshStandardMaterial; k: number }[] = []; private decals: THREE.Mesh[] = []; fixtureLights = 0;
   constructor(public v: View3D) {}
   private tex(name: string, kind: 'c' | 'n' | 'r', size: number) {
     const key = name + kind + size; const hit = this.texCache.get(key); if (hit) return hit;
@@ -40,7 +45,7 @@ export class Presenter {
   }
   waterMat() {
     if (this.water) return this.water; const n = this.loader.load(`${BASE}pbr/waternormals.jpg`); n.wrapS = n.wrapT = THREE.RepeatWrapping; n.repeat.set(0.35, 0.35);
-    this.water = new THREE.MeshPhysicalMaterial({ color: '#2a9fd6', roughness: 0.05, metalness: 0, transmission: 0, normalMap: n, normalScale: new THREE.Vector2(0.6, 0.6), clearcoat: 1, clearcoatRoughness: 0.05, transparent: true, opacity: 0.92, envMapIntensity: 1.4, depthWrite: false }); this.water.userData.keep = true;
+    this.water = new THREE.MeshPhysicalMaterial({ color: '#2a9fd6', roughness: 0.05, metalness: 0, transmission: 0, normalMap: n, normalScale: new THREE.Vector2(0.6, 0.6), clearcoat: 1, clearcoatRoughness: 0.05, transparent: true, opacity: 0.62, envMapIntensity: 1.6, depthWrite: false, sheen: 0.4, sheenColor: new THREE.Color('#bfe9ff'), ior: 1.33, specularIntensity: 1 }); this.water.userData.keep = true;
     return this.water;
   }
   async enable() {
@@ -64,10 +69,26 @@ export class Presenter {
     v.renderer.shadowMap.enabled = false; v.sun.castShadow = false; v.renderer.toneMapping = THREE.NoToneMapping; v.renderer.toneMappingExposure = 1;
     v.scene.background = s.bg; v.scene.environment = null; v.showDims = s.dims; v.grid.visible = s.grid; v.ground.material = s.groundMat;
     this.setDollhouse(false, true); v.ground.visible = true; if (v.aerial) v.aerial.visible = s.aerial !== false; v.presenting = false;
-    v.renderFn = null; v.sizeHook = null; this.ro?.disconnect(); this.ro = null; this.gtao?.dispose(); this.composer?.renderTarget1.dispose(); this.composer?.renderTarget2.dispose(); this.composer?.dispose(); this.composer = null; this.gtao = null; v.hemi.color.set(0xffffff); v.hemi.groundColor.set(0x8d8a80);
+    v.renderFn = null; v.sizeHook = null; this.ro?.disconnect(); this.ro = null; this.gtao?.dispose(); this.bloom?.dispose(); this.bloom = null; this.composer?.renderTarget1.dispose(); this.composer?.renderTarget2.dispose(); this.composer?.dispose(); this.composer = null; this.gtao = null; v.hemi.color.set(0xffffff); v.hemi.groundColor.set(0x8d8a80);
     v.sun.intensity = 1.4; v.hemi.intensity = 1.6; v.onBuilt = null; v.onTick = null; this.clearLights(); v.needsBuild = true;
   }
-  private clearLights() { for (const l of this.lights) l.parent?.remove(l); this.lights = []; }
+  private clearLights() { for (const l of this.lights) l.parent?.remove(l); this.lights = []; for (const d of this.decals) { d.parent?.remove(d); d.geometry.dispose(); (d.material as THREE.Material).dispose(); } this.decals = []; this.bulbs = []; }
+  /** Scrolling caustic shimmer (procedural, tiles seamlessly) for pool floors. */
+  private causticTex() { if (this.caustic) return this.caustic; const N = 256, cv = document.createElement('canvas'); cv.width = cv.height = N; const g = cv.getContext('2d')!; g.fillStyle = '#7cc8e2'; g.fillRect(0, 0, N, N);
+    const img = g.getImageData(0, 0, N, N); const d = img.data; for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const u = x / N * Math.PI * 2, v = y / N * Math.PI * 2; let c = 0; for (let k = 1; k <= 3; k++) c += Math.abs(Math.sin(u * k * 2 + Math.sin(v * 3 + k) * 1.6) + Math.sin(v * k * 2 + Math.cos(u * 3 - k) * 1.6)); c = Math.pow(Math.max(0, 1 - c / 3.2), 3); const q = (y * N + x) * 4; d[q] = Math.min(255, d[q] + c * 170); d[q + 1] = Math.min(255, d[q + 1] + c * 150); d[q + 2] = Math.min(255, d[q + 2] + c * 110); }
+    g.putImageData(img, 0, 0); const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(0.5, 0.5); t.colorSpace = THREE.SRGBColorSpace; this.caustic = t; return t; }
+  private flowMat() { if (!this.flowTex) { const cv = document.createElement('canvas'); cv.width = 64; cv.height = 128; const g = cv.getContext('2d')!; for (let x = 0; x < 64; x++) { const a = 0.35 + 0.45 * Math.abs(Math.sin(x * 0.7) * Math.cos(x * 0.23)); g.fillStyle = `rgba(225,245,255,${a})`; g.fillRect(x, 0, 1, 128); } for (let k = 0; k < 40; k++) { g.fillStyle = 'rgba(255,255,255,0.8)'; g.fillRect((k * 37) % 64, (k * 53) % 128, 1, 6 + (k % 5) * 3); } this.flowTex = new THREE.CanvasTexture(cv); this.flowTex.wrapS = this.flowTex.wrapT = THREE.RepeatWrapping; this.flowTex.colorSpace = THREE.SRGBColorSpace; }
+    const m = new THREE.MeshStandardMaterial({ map: this.flowTex, transparent: true, opacity: 0.85, roughness: 0.1, depthWrite: false, emissive: new THREE.Color('#9fdcff'), emissiveIntensity: 0.05 }); return m; }
+  private glowDecal() { if (this.glowTex) return this.glowTex; const cv = document.createElement('canvas'); cv.width = cv.height = 64; const g = cv.getContext('2d')!; const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.4, 'rgba(255,255,255,0.35)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); this.glowTex = new THREE.CanvasTexture(cv); return this.glowTex; }
+  private isSmall() { const s = this.v.renderer.getSize(new THREE.Vector2()); return Math.min(s.x, s.y) < 700 || matchMedia('(pointer: coarse)').matches; }
+  /** Placed light fixtures → warm point lights (capped) + soft additive light pools on the ground; bulbs glow at night. */
+  private fixtures() { const v = this.v; const small = this.isSmall(); const cap = small ? 4 : 10; let n = 0;
+    const list = store.p.objects.filter(o => !o.hidden && FIXTURES[o.kind]); for (const o of list) { const [col, hf, reach] = FIXTURES[o.kind]; const it = CAT_BY_KEY[o.kind]; const wh = (store.p.walls[0]?.height || 2.75);
+      const y = it?.ceiling ? wh - 0.15 : o.elev + o.h * hf; const outdoorish = !it?.ceiling && !['chandelier', 'pendant', 'sconce', 'lit-mirror'].includes(o.kind);
+      if (n < cap) { const l = new THREE.PointLight(col, 0, reach * (o.kind === 'can-grid' ? 1.4 : 1), 2); l.position.set(o.x, Math.max(0.15, y), o.y); l.userData.fixture = true; v.scene.add(l); this.lights.push(l); n++; }
+      if (outdoorish) { const r = Math.min(4, reach * 0.55); const dm = new THREE.MeshBasicMaterial({ map: this.glowDecal(), color: col, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0 }); const dc = new THREE.Mesh(new THREE.PlaneGeometry(r * 2, r * 2), dm); dc.rotation.x = -Math.PI / 2; dc.position.set(o.x, o.elev + 0.03, o.y); dc.userData.decal = true; dc.renderOrder = 2; v.scene.add(dc); this.decals.push(dc); } }
+    this.fixtureLights = n;
+    v.model.traverse((o: any) => { const m = o.material; if (!o.isMesh || !m || Array.isArray(m) || !m.emissive) return; if (m.userData.bulb || m.emissiveIntensity >= 0.9) { if (m.userData.baseE === undefined) m.userData.baseE = m.emissiveIntensity; this.bulbs.push({ m, k: m.userData.baseE }); } }); }
   /** After each 3D rebuild: textures, shadows, water, lights. */
   decorate() {
     const v = this.v; const box = new THREE.Box3().setFromObject(v.model); const c = box.getCenter(new THREE.Vector3()); const r = Math.max(8, box.getSize(new THREE.Vector3()).length() / 2);
@@ -78,6 +99,8 @@ export class Presenter {
     v.model.traverse((o: any) => {
       if (!o.isMesh) return; if (o.userData?.contact) { o.castShadow = false; o.receiveShadow = false; return; } o.castShadow = true; o.receiveShadow = true;
       if (o.userData?.kind === 'room' && o.userData.floor) { if (o.userData.floor === 'pool') { o.material = this.waterMat(); o.castShadow = false; } else { const m = this.floorMat(o.userData.floor); if (m) { o.material = m; o.castShadow = false; } } }
+      if (o.material?.userData?.poolFloor) { o.material = new THREE.MeshStandardMaterial({ map: this.causticTex(), roughness: 0.55, emissive: new THREE.Color('#0b3550'), emissiveIntensity: 0 }); o.material.userData.causticFloor = true; o.castShadow = false; }
+      if (o.material?.userData?.flow) { o.material = this.flowMat(); o.castShadow = false; }
       const m = o.material as any; if (m?.transparent && m.opacity < 0.95) { m.depthWrite = false; o.castShadow = false; }
       if (m?.color && !m.map && m.transparent && m.opacity < 0.95 && m.opacity > 0.5 && m.color.b > 0.4 && m.color.b > m.color.r * 3 && !m.transmission && !(m.metalness > 0.5)) { const pc = new THREE.Box3().setFromObject(o).getCenter(new THREE.Vector3()); if (!indoor(pc)) { o.material = this.waterMat(); o.castShadow = false; pools.push(pc); } }
     });
@@ -90,6 +113,7 @@ export class Presenter {
     for (const w of P.walls) { if (nW >= 6) break; const d = wallDir(w); const n = { x: -d.y, y: d.x };
       for (const o of wallOpenings(P, w)) { if (nW >= 6 || !(o.kind === 'window' || o.kind === 'slider')) continue; const c = { x: w.a.x + d.x * o.t, y: w.a.y + d.y * o.t };
         for (const s of [1, -1]) { const q = { x: c.x + n.x * 0.7 * s, y: c.y + n.y * 0.7 * s }; if (!inner.some(pl => pointInPoly(q, pl))) continue; const l = new THREE.PointLight('#ffe6c4', 0, 3.5, 2); l.position.set(q.x, Math.min(w.height - 0.3, o.sill + o.height * 0.6), q.y); l.userData.portal = true; v.scene.add(l); this.lights.push(l); nW++; break; } } }
+    this.fixtures();
     if (v.dollhouse) this.syncSheet();
     this.setTime(this.time);
   }
@@ -101,7 +125,12 @@ export class Presenter {
     v.sun.intensity = 0.04 + 2.4 * day * (1 - 0.25 * gold); v.sun.color.set(gold > 0.15 ? '#ffa860' : '#fff6e8'); v.hemi.intensity = 0.1 + 0.45 * day;
     (v.scene as any).environmentIntensity = 0.06 + 0.7 * day * (1 - 0.3 * gold); (v.scene as any).backgroundIntensity = night > 0.3 ? 1 : 0.35 + 0.65 * day;
     if (!v.dollhouse && this.sky) v.scene.background = night > 0.3 ? this.duskSky() : this.sky;
-    for (const l of this.lights) l.intensity = l.userData.portal ? 0.5 * day + 2.2 * night : l.userData.pool ? 7 * night : 7 * night + 0.6 * day;
+    const deep = THREE.MathUtils.smoothstep(t, 0.9, 1);
+    for (const l of this.lights) l.intensity = l.userData.fixture ? 9 * night : l.userData.portal ? 0.5 * day + 2.2 * night : l.userData.pool ? 7 * night : 7 * night + 0.6 * day;
+    for (const d of this.decals) (d.material as THREE.MeshBasicMaterial).opacity = 0.55 * night;
+    for (const b of this.bulbs) b.m.emissiveIntensity = b.k * (0.35 + 2.2 * night);
+    if (this.bloom) { this.bloom.enabled = night > 0.35; this.bloom.strength = 0.22 + 0.12 * deep; }
+    if (deep > 0.5 && !v.dollhouse && this.sky) v.scene.background = this.nightBg();
     v.renderer.toneMappingExposure = (1.28 - 0.18 * gold * day + 0.1 * night) * ((store.p as any).style?.exposure || 1); v.hemi.color.set(gold > 0.15 ? '#ffd8b0' : '#fff4e2'); v.hemi.groundColor.set('#b8a58a');
   }
   /** Evening sky: deep blue overhead fading to a warm glow at the horizon (instead of a dimmed noon sky). */
@@ -111,11 +140,15 @@ export class Presenter {
     const t = new THREE.CanvasTexture(cv); t.mapping = THREE.EquirectangularReflectionMapping; t.colorSpace = THREE.SRGBColorSpace; this.dusk = t; return t;
   }
   setMood(m: Mood) { this.mood = m; this.setTime(MOOD_T[m]); }
+  /** Night sky: deep navy with a faint horizon glow and a few stars (procedural). */
+  private nightBg() { if (this.nightSky) return this.nightSky; const cv = document.createElement('canvas'); cv.width = 512; cv.height = 256; const g = cv.getContext('2d')!; const gr = g.createLinearGradient(0, 0, 0, 256); gr.addColorStop(0, '#03060f'); gr.addColorStop(0.4, '#0a1430'); gr.addColorStop(0.5, '#27304f'); gr.addColorStop(0.53, '#101218'); gr.addColorStop(1, '#08090c'); g.fillStyle = gr; g.fillRect(0, 0, 512, 256);
+    for (let k = 0; k < 260; k++) { const x = (Math.sin(k * 91.7) * 0.5 + 0.5) * 512, y = (Math.sin(k * 37.3) * 0.5 + 0.5) * 118; g.fillStyle = `rgba(255,255,255,${0.3 + (k % 7) / 10})`; g.fillRect(x, y, k % 11 ? 1 : 2, k % 11 ? 1 : 2); }
+    const t = new THREE.CanvasTexture(cv); t.mapping = THREE.EquirectangularReflectionMapping; t.colorSpace = THREE.SRGBColorSpace; this.nightSky = t; return t; }
   private setupComposer() {
     const v = this.v; if (this.composer) return; const R = v.renderer; const sz = R.getSize(new THREE.Vector2()); const small = Math.min(sz.x, sz.y) < 700 || matchMedia('(pointer: coarse)').matches;
     const rt = new THREE.WebGLRenderTarget(sz.x, sz.y, { type: THREE.HalfFloatType, samples: 4 }); // MSAA: crisp edges in Realistic
     const comp = new EffectComposer(R, rt); comp.setPixelRatio(small ? 1 : Math.min(R.getPixelRatio(), 1.5)); comp.setSize(sz.x, sz.y);
-    comp.addPass(new RenderPass(v.scene, v.camera)); const g = new GTAOPass(v.scene, v.camera, sz.x, sz.y); g.blendIntensity = 0.8; (g as any).updateGtaoMaterial?.({ radius: 0.45, distanceExponent: 1.5, thickness: 1, scale: 1, samples: small ? 8 : 16 }); comp.addPass(g); comp.addPass(new OutputPass());
+    comp.addPass(new RenderPass(v.scene, v.camera)); const g = new GTAOPass(v.scene, v.camera, sz.x, sz.y); g.blendIntensity = 0.8; (g as any).updateGtaoMaterial?.({ radius: 0.45, distanceExponent: 1.5, thickness: 1, scale: 1, samples: small ? 8 : 16 }); comp.addPass(g); const bl = new UnrealBloomPass(new THREE.Vector2(sz.x / 2, sz.y / 2), 0.28, 0.5, 0.85); bl.enabled = false; comp.addPass(bl); this.bloom = bl; comp.addPass(new OutputPass());
     // see-through things (screen cage, glass, water) must not cast AO halos or hide the interior
     const ov = (g as any)._overrideVisibility.bind(g); (g as any)._overrideVisibility = () => { ov(); v.scene.traverse((o: any) => { const m = o.material; if (o.isMesh && o.visible && m && !Array.isArray(m) && m.transparent && m.opacity < 0.95) { o.visible = false; (g as any)._visibilityCache.push(o); } }); };
     this.composer = comp; this.gtao = g; v.renderFn = () => { if (this.ao && this.composer) this.composer.render(); else v.renderer.render(v.scene, v.camera); };
@@ -132,7 +165,7 @@ export class Presenter {
   syncSheet() { const v = this.v; const P: any = store.p; const key = hashStr(JSON.stringify([P.walls, P.rooms, P.objects, P.name, P.address, P.northDeg, P.units]));
     if (this.sheet && key === this.sheetKey) { if (!this.sheet.parent) v.scene.add(this.sheet); v.ground.visible = false; return; }
     if (this.sheet) { v.scene.remove(this.sheet); disposeSheet(this.sheet); } this.sheet = buildSheet(store.p, v.renderer); this.sheetKey = key; v.scene.add(this.sheet); v.ground.visible = false; }
-  tick(dt: number) { if (this.water?.normalMap) { this.water.normalMap.offset.x += dt * 0.02; this.water.normalMap.offset.y += dt * 0.013; } }
+  tick(dt: number) { if (this.water?.normalMap) { this.water.normalMap.offset.x += dt * 0.02; this.water.normalMap.offset.y += dt * 0.013; } if (this.caustic) { this.caustic.offset.x += dt * 0.025; this.caustic.offset.y = Math.sin(performance.now() / 2400) * 0.05; } if (this.flowTex) this.flowTex.offset.y += dt * 0.9; }
 }
 
 function hashStr(s: string) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); }
