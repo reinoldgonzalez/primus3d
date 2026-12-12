@@ -23,7 +23,7 @@ export function setMockup(v: View3D, on: boolean) {
   v.mock = {
     down(e) { if (store.readOnly) return false; const hits = v.pick(e, [v.model]).filter(x => !x.object.userData?.mockup && x.face && !x.object.userData?.contact); const hh = hits[0]; if (!hh) return false;
       const n = hh.face!.normal.clone().transformDirection(hh.object.matrixWorld).normalize(); if (n.dot(v.camera.position.clone().sub(hh.point)) < 0) n.negate();
-      const p = hh.point.clone().addScaledVector(n, 0.008); cur = { n, plane: new THREE.Plane().setFromNormalAndCoplanarPoint(n, p), pts: [p], start: p.clone(), prev: null }; return true; },
+      const p = hh.point.clone().addScaledVector(n, 0.008); cur = { n, plane: new THREE.Plane().setFromNormalAndCoplanarPoint(n, p), pts: [p], start: p.clone(), prev: null }; document.getElementById('sketchchip')?.remove(); document.getElementById('toast')?.classList.remove('show'); return true; },
     move(e) { if (!cur) return false; v.ray.setFromCamera(v.ndc(e), v.camera); const q = v.ray.ray.intersectPlane(cur.plane, new THREE.Vector3()); if (!q) return true; const last = cur.pts[cur.pts.length - 1]; if (q.distanceTo(last) > Math.max(0.006, ink.size * 0.35)) { cur.pts.push(q); preview(v); } return true; },
     up() { if (!cur) return false; const pts = strokePts(); const c = cur; if (c.prev) { v.scene.remove(c.prev); c.prev.geometry.dispose(); (c.prev.material as THREE.Material).dispose(); } cur = null;
       let L = 0; for (let i = 1; i < pts.length; i++) L += pts[i].distanceTo(pts[i - 1]); if (L < 0.03) return true;

@@ -47,7 +47,7 @@ const v3 = new View3D($('#v3d'), {
 });
 scx.v3 = v3; let paintMode = false; let mockOn = false;
 /** ✏️ 3D mockup pen: on = draw on walls / floors instead of orbiting (two fingers still orbit / zoom). */
-function setMock(on: boolean) { mockOn = on; MK.setMockup(v3, on); if (on) { paintMode = false; document.getElementById('paintbar')?.remove(); MK.mockBar(v3, () => setMock(false)); toast('Draw on a wall or floor · two fingers or right-drag to orbit', 3000); } else document.getElementById('mockbar')?.remove(); renderDock(); } v3.onWallTap = (kind, id) => { if (paintMode && view === '3d' && !store.readOnly) SC.paintBar(scx, kind, id); };
+function setMock(on: boolean) { mockOn = on; MK.setMockup(v3, on); if (on) { paintMode = false; document.getElementById('paintbar')?.remove(); MK.mockBar(v3, () => setMock(false)); document.documentElement.style.setProperty('--stageTop', ($('#stage').getBoundingClientRect().top | 0) + 'px'); { const mob = matchMedia('(max-width: 760px)').matches; toast(mob ? 'Draw on a wall or floor' : 'Draw on a wall or floor · two fingers or right-drag to orbit', mob ? 1800 : 3000); $('#toast').classList.add('sketchy'); setTimeout(() => $('#toast').classList.remove('sketchy'), 2200); } } else document.getElementById('mockbar')?.remove(); renderDock(); } v3.onWallTap = (kind, id) => { if (paintMode && view === '3d' && !store.readOnly) SC.paintBar(scx, kind, id); };
 store.on(w => { if (w === 'select' && !store.sel) document.getElementById('paintbar')?.remove(); });
 const photo = new PhotoView($('#photo') as HTMLCanvasElement);
 photo.onChange = () => renderDock();
@@ -60,7 +60,7 @@ function setView(v: View) {
   const show3d = v === '3d' || v === 'walk' || (split && v === 'plan');
   plan.setVisible(v === 'plan' || (split && v === '3d')); v3.setActive(show3d);
   if (v === 'walk') { SC.stopReveal(v3); v3.setMode('walk'); } else if (v3.mode === 'walk') v3.setMode('orbit');
-  if (v !== '3d' && mockOn) setMock(false);
+  if (v !== '3d' && mockOn) setMock(false); if (v !== 'plan') document.getElementById('sketchchip')?.remove();
   scx.v3 = v3; document.getElementById('paintbar')?.remove(); if (v === 'walk') { if (v3.needsBuild) v3.build(); SC.walkUI(scx, true); } else SC.walkUI(scx, false);
   if (show3d) requestAnimationFrame(() => { v3.resize(); if (fitDirty) { v3.fitView(); fitDirty = false; } });
   if (v === 'photo') { photo.resize(); if (store.p.photos.length && !photo.design) photo.open(store.p.photos[store.p.photos.length - 1]); }
@@ -86,7 +86,7 @@ function renderDock() {
     { id: 'erase', icon: '🧽', label: plan.eraser ? 'Eraser ON' : 'Eraser', on: plan.eraser, act: () => { const on = !plan.eraser; setTool('select'); plan.eraser = on; store.select(null); renderDock(); updateHint(); toast(on ? 'Eraser: tap anything to delete it, one at a time. Tap Eraser again to stop.' : 'Eraser off'); } },
     { id: 'layers', icon: '📋', label: 'Objects', act: () => objectsList() },
     { id: 'quick', icon: '⬛', label: 'Quick room', act: () => quickRoom() },
-    { id: 'sketch', icon: '✏️', label: 'Sketch', on: plan.tool === 'sketch', act: () => setTool(plan.tool === 'sketch' ? 'select' : 'sketch') },
+    { id: 'sketch', icon: '✏️', label: 'Sketch', on: plan.tool === 'sketch', act: () => (plan.sketchMove = false, setTool(plan.tool === 'sketch' ? 'select' : 'sketch')) },
     { id: 'wall', icon: '📏', label: 'Draw walls', on: plan.tool === 'wall' && !plan.fenceKind, act: () => setTool('wall') },
     { id: 'room', icon: '🔷', label: 'Floor / area', on: plan.tool === 'room' && !plan.roomPreset, act: () => areaMenu() },
     { id: 'door', icon: '🚪', label: 'Door/window', on: ['door', 'window', 'slider', 'opening'].includes(plan.tool), act: () => openCatalog('Doors') },
@@ -201,7 +201,8 @@ function syncSketchBar() {
     seg([['90', '90°'], ['45', '45°'], ['0', 'Free']], () => String(o.snap), v => { o.snap = +v as any; }, 'Angle snap'),
     seg([['1', '⤾ Close'], ['0', 'Open']], () => (o.close ? '1' : '0'), v => { o.close = v === '1'; }, 'Auto-close'),
     seg([['wall', '🧱 Wall'], ['retaining', '🪨 Retaining'], ['fence', '🚧 Fence']], () => plan.sketchAs, v => { plan.sketchAs = v as any; }, 'Sketch as'),
-    h('button', { class: 'btn', 'aria-label': 'Done sketching', onclick: () => setTool('select') }, '✓ Done'));
+    h('button', { class: 'btn', 'aria-label': 'Done sketching', onclick: () => setTool('select') }, '✓ Done'),
+    h('button', { class: 'chip' + (plan.sketchMove ? ' on' : ''), id: 'sketchpan', 'aria-pressed': String(plan.sketchMove), title: 'Move / zoom the view with one finger instead of drawing', onclick: (ev: Event) => { plan.sketchMove = !plan.sketchMove; const b = ev.currentTarget as HTMLElement; b.classList.toggle('on', plan.sketchMove); b.setAttribute('aria-pressed', String(plan.sketchMove)); b.textContent = plan.sketchMove ? '✋ Moving' : '✋ Move'; } }, plan.sketchMove ? '✋ Moving' : '✋ Move'));
   $('#stage').append(bar);
 }
 let chipT: any = 0;

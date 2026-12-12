@@ -55,7 +55,7 @@ export class PlanView {
   hover: Selection | null = null;
   lastDir = 0;
   /** ✏️ Sketch: raw stroke + settings */
-  sketchPts: Pt[] = []; sketchOpts: SK.SketchOpts = { snap: 90, close: true }; sketchAs: SK.SketchAs = 'wall';
+  sketchPts: Pt[] = []; sketchOpts: SK.SketchOpts = { snap: 90, close: true }; sketchAs: SK.SketchAs = 'wall'; sketchMove = false;
 
   constructor(public canvas: HTMLCanvasElement, public hooks: PlanHooks) {
     this.ctx = canvas.getContext('2d')!;
@@ -179,7 +179,8 @@ export class PlanView {
     if (this.pointers.size > 2) return;
     const p = this.toWorld(s.x, s.y);
     if (e.button === 1 || e.button === 2 || this.tool === 'pan' || (this.spaceDown && e.button === 0)) { this.drag = { kind: 'pan', start: p, last: p, moved: false, screen: s }; this.updateCursor(); return; }
-    if (this.tool === 'sketch' && e.button === 0) { this.sketchPts = [p]; this.drag = { kind: 'sketch', start: p, last: p, moved: false, screen: s }; this.redraw(); return; }
+    if (this.tool === 'sketch' && this.sketchMove && e.button === 0) { this.drag = { kind: 'pan', start: p, last: p, moved: false, screen: s }; return; }
+    if (this.tool === 'sketch' && e.button === 0) { this.sketchPts = [p]; document.getElementById('sketchchip')?.remove(); document.getElementById('hint')?.classList.add('fade'); this.drag = { kind: 'sketch', start: p, last: p, moved: false, screen: s }; this.redraw(); return; }
     if (this.tool === 'select' && !this.place && !this.eraser && this.hooks.onDimTap) { const wd = this.dimAt(s.x, s.y); if (wd) { this.hooks.onDimTap(wd, s.x, s.y); return; } }
     if (this.tool === 'select' && this.place) { this.drag = { kind: 'place', start: p, last: p, moved: false, screen: s }; return; }
     if (this.tool === 'select' && this.eraser) { const h = this.hit(p); if (h && h.kind !== 'background' && h.kind !== 'scan') this.onErase?.({ kind: h.kind === 'joint' ? 'wall' : h.kind, id: h.id }); else this.drag = { kind: 'pan', start: p, last: p, moved: false, screen: s }; return; }
