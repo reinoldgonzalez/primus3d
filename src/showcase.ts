@@ -1,6 +1,6 @@
 /** Presentation extras, grouped so one tap does the job: light moods, styles, blueprint dollhouse + reveal clip, snapshot,
  *  saved views, the paint-roller swatch picker, and the walk-mode minimap / room chips / interior tour. */
-import { wallPatterns, patternTex } from './patterns';
+import { wallPatterns, patternTex, PATTERNS } from './patterns';
 import * as THREE from 'three';
 import { store, roomOutline, polyCentroid, pointInPoly, polyArea, wallDir, wallOpenings, Project, FLOORS } from './model';
 import { h, toast, modal } from './ui';
@@ -84,13 +84,13 @@ export function paintBar(ctx: Ctx, kind: string, id: string) {
   if (kind === 'wall') { let all = false; const sc = h('div', { class: 'pchips' }, chip('This wall', true, () => { all = false; sc.querySelectorAll('.chip').forEach((c, i) => c.classList.toggle('on', i === 0)); }), chip('All walls', false, () => { all = true; sc.querySelectorAll('.chip').forEach((c, i) => c.classList.toggle('on', i === 1)); }));
     let side: 'both' | 'in' | 'out' = 'both'; const sd = h('div', { class: 'pchips', 'aria-label': 'Wall side' }, ...([['both', 'Both sides'], ['in', 'Inside'], ['out', 'Outside']] as const).map(([k, l], i) => chip(l, i === 0, () => { side = k; sd.querySelectorAll('.chip').forEach((c, j) => c.classList.toggle('on', j === i)); })));
     const fin = (w: any, key: string | undefined) => { if (side !== 'out') w.insideFinish = key; if (side !== 'in') w.outsideFinish = key; if (!w.insideFinish) delete w.insideFinish; if (!w.outsideFinish) delete w.outsideFinish; };
-    const set = (col: string) => store.mutate(p => { for (const w of p.walls) if (all || w.id === id) { w.color = col; fin(w, undefined); } });
+    const set = (col: string) => store.mutate(p => { for (const w of p.walls) if (all || w.id === id) { if (side === 'both') { w.color = col; delete w.insideColor; delete w.outsideColor; fin(w, undefined); } else if (side === 'in') { w.insideColor = col; delete w.insideFinish; } else { w.outsideColor = col; delete w.outsideFinish; } } });
     const setPat = (key: string) => store.mutate(p => { for (const w of p.walls) if (all || w.id === id) fin(w, key); });
     const pats = h('div', { class: 'sws pats' }, ...wallPatterns().map(([k, pt]) => h('button', { class: 'swb pat', style: `background:${pt.color};background-image:url(${patternThumb(k)});background-size:cover`, title: pt.label, 'aria-label': 'Finish ' + pt.label, onclick: () => setPat(k) })));
     const cols = [...WALL_SW, ...(PAINTS || []).slice(0, 0).map((p: any) => p.color)]; const custom = h('input', { type: 'color', 'aria-label': 'Custom color', value: P.walls.find(w => w.id === id)?.color || '#f4f1ea' }) as HTMLInputElement; custom.addEventListener('change', () => set(custom.value)); // one undo step per pick, not one per drag
     bar.append(h('span', { class: 'pt' }, '🖌️ Wall'), sc, sd, h('div', { class: 'sws' }, ...cols.map(c => h('button', { class: 'swb', style: `background:${c}`, 'aria-label': 'Paint ' + c, onclick: () => set(c) })), custom), pats, close);
-  } else { const r = P.rooms.find(q => q.id === id); if (!r) return; const keys = Object.keys(FLOORS).filter(k => r.outdoor ? !['carpet', 'lvp', 'wood', 'darkwood', 'marble', 'graytile'].includes(k) : ['tile', 'wood', 'lvp', 'darkwood', 'marble', 'graytile', 'carpet', 'concrete'].includes(k));
-    bar.append(h('span', { class: 'pt' }, '🧱 ' + r.name), h('div', { class: 'sws' }, ...keys.map(k => h('button', { class: 'swb' + (r.floor === k ? ' on' : ''), style: `background:${FLOORS[k].color}`, title: FLOORS[k].label, 'aria-label': FLOORS[k].label, onclick: () => { store.mutate(p => { const x = p.rooms.find(q => q.id === id); if (x) x.floor = k; }); toast(FLOORS[k].label + ' · takeoff updated'); } }))), close); }
+  } else { const r = P.rooms.find(q => q.id === id); if (!r) return; const keys = Object.keys(FLOORS).filter(k => r.outdoor ? !['carpet', 'lvp', 'wood', 'darkwood', 'marble', 'graytile', 'herringbone', 'plankoak'].includes(k) : ['tile', 'wood', 'lvp', 'darkwood', 'marble', 'graytile', 'carpet', 'concrete', 'herringbone', 'plankoak', 'tilestraight', 'tileoffset', 'diagonal', 'travpav'].includes(k));
+    bar.append(h('span', { class: 'pt' }, '🧱 ' + r.name), h('div', { class: 'sws' }, ...keys.map(k => h('button', { class: 'swb' + (r.floor === k ? ' on' : '') + (PATTERNS[k] ? ' pat' : ''), style: `background:${FLOORS[k].color}` + (PATTERNS[k] ? `;background-image:url(${patternThumb(k)});background-size:cover` : ''), title: FLOORS[k].label, 'aria-label': 'Floor ' + FLOORS[k].label, onclick: () => { store.mutate(p => { const x = p.rooms.find(q => q.id === id); if (x) x.floor = k; }); toast(FLOORS[k].label + ' · takeoff updated'); } }))), close); }
   document.querySelector('#stage')!.append(bar);
 }
 // ---------- walk: minimap, room chips, interior tour ----------

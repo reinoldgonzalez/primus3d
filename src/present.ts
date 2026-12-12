@@ -30,7 +30,7 @@ export class Presenter {
   private mats = new Map<string, THREE.MeshStandardMaterial>(); private water: THREE.MeshPhysicalMaterial | null = null; private lights: THREE.PointLight[] = [];
   private saved: any = null; composer: EffectComposer | null = null; private gtao: GTAOPass | null = null; ao = true; mood: Mood = 'day'; sheet: THREE.Group | null = null;
   private texCache = new Map<string, THREE.Texture>(); private groundMat: THREE.MeshStandardMaterial | null = null; private ro: ResizeObserver | null = null; private sheetKey = '';
-  private ctr = new THREE.Vector3(); private rad = 12; private dusk: THREE.Texture | null = null; private nightSky: THREE.Texture | null = null;
+  private ctr = new THREE.Vector3(); private rad = 12; private dusk: THREE.Texture | null = null; private nightSky: THREE.Texture | null = null; stars: THREE.Points | null = null; private depthTex: THREE.CanvasTexture | null = null;
   bloom: UnrealBloomPass | null = null; private caustic: THREE.CanvasTexture | null = null; private flowTex: THREE.CanvasTexture | null = null; private glowTex: THREE.CanvasTexture | null = null; private bulbs: { m: THREE.MeshStandardMaterial; k: number }[] = []; private decals: THREE.Mesh[] = []; fixtureLights = 0;
   constructor(public v: View3D) {}
   private tex(name: string, kind: 'c' | 'n' | 'r', size: number) {
@@ -69,24 +69,30 @@ export class Presenter {
     v.renderer.shadowMap.enabled = false; v.sun.castShadow = false; v.renderer.toneMapping = THREE.NoToneMapping; v.renderer.toneMappingExposure = 1;
     v.scene.background = s.bg; v.scene.environment = null; v.showDims = s.dims; v.grid.visible = s.grid; v.ground.material = s.groundMat;
     this.setDollhouse(false, true); v.ground.visible = true; if (v.aerial) v.aerial.visible = s.aerial !== false; v.presenting = false;
-    v.renderFn = null; v.sizeHook = null; this.ro?.disconnect(); this.ro = null; this.gtao?.dispose(); this.bloom?.dispose(); this.bloom = null; this.composer?.renderTarget1.dispose(); this.composer?.renderTarget2.dispose(); this.composer?.dispose(); this.composer = null; this.gtao = null; v.hemi.color.set(0xffffff); v.hemi.groundColor.set(0x8d8a80);
+    v.renderFn = null; v.sizeHook = null; this.ro?.disconnect(); this.ro = null; this.gtao?.dispose(); this.bloom?.dispose(); if (this.stars) { this.stars.parent?.remove(this.stars); this.stars.geometry.dispose(); (this.stars.material as THREE.Material).dispose(); this.stars = null; } this.caustic?.dispose(); this.caustic = null; this.flowTex?.dispose(); this.flowTex = null; this.bloom = null; this.composer?.renderTarget1.dispose(); this.composer?.renderTarget2.dispose(); this.composer?.dispose(); this.composer = null; this.gtao = null; v.hemi.color.set(0xffffff); v.hemi.groundColor.set(0x8d8a80);
     v.sun.intensity = 1.4; v.hemi.intensity = 1.6; v.onBuilt = null; v.onTick = null; this.clearLights(); v.needsBuild = true;
   }
   private clearLights() { for (const l of this.lights) l.parent?.remove(l); this.lights = []; for (const d of this.decals) { d.parent?.remove(d); d.geometry.dispose(); (d.material as THREE.Material).dispose(); } this.decals = []; this.bulbs = []; }
   /** Scrolling caustic shimmer (procedural, tiles seamlessly) for pool floors. */
   private causticTex() { if (this.caustic) return this.caustic; const N = 256, cv = document.createElement('canvas'); cv.width = cv.height = N; const g = cv.getContext('2d')!; g.fillStyle = '#7cc8e2'; g.fillRect(0, 0, N, N);
     const img = g.getImageData(0, 0, N, N); const d = img.data; for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const u = x / N * Math.PI * 2, v = y / N * Math.PI * 2; let c = 0; for (let k = 1; k <= 3; k++) c += Math.abs(Math.sin(u * k * 2 + Math.sin(v * 3 + k) * 1.6) + Math.sin(v * k * 2 + Math.cos(u * 3 - k) * 1.6)); c = Math.pow(Math.max(0, 1 - c / 3.2), 3); const q = (y * N + x) * 4; d[q] = Math.min(255, d[q] + c * 170); d[q + 1] = Math.min(255, d[q + 1] + c * 150); d[q + 2] = Math.min(255, d[q + 2] + c * 110); }
-    g.putImageData(img, 0, 0); const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(0.5, 0.5); t.colorSpace = THREE.SRGBColorSpace; this.caustic = t; return t; }
-  private flowMat() { if (!this.flowTex) { const cv = document.createElement('canvas'); cv.width = 64; cv.height = 128; const g = cv.getContext('2d')!; for (let x = 0; x < 64; x++) { const a = 0.35 + 0.45 * Math.abs(Math.sin(x * 0.7) * Math.cos(x * 0.23)); g.fillStyle = `rgba(225,245,255,${a})`; g.fillRect(x, 0, 1, 128); } for (let k = 0; k < 40; k++) { g.fillStyle = 'rgba(255,255,255,0.8)'; g.fillRect((k * 37) % 64, (k * 53) % 128, 1, 6 + (k % 5) * 3); } this.flowTex = new THREE.CanvasTexture(cv); this.flowTex.wrapS = this.flowTex.wrapT = THREE.RepeatWrapping; this.flowTex.colorSpace = THREE.SRGBColorSpace; }
-    const m = new THREE.MeshStandardMaterial({ map: this.flowTex, transparent: true, opacity: 0.85, roughness: 0.1, depthWrite: false, emissive: new THREE.Color('#9fdcff'), emissiveIntensity: 0.05 }); return m; }
+    g.putImageData(img, 0, 0); const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(0.5, 0.5); t.colorSpace = THREE.SRGBColorSpace; t.userData.keep = true; this.caustic = t; return t; }
+  private flowMat() { if (!this.flowTex) { const cv = document.createElement('canvas'); cv.width = 64; cv.height = 128; const g = cv.getContext('2d')!; for (let x = 0; x < 64; x++) { const a = 0.35 + 0.45 * Math.abs(Math.sin(x * 0.7) * Math.cos(x * 0.23)); g.fillStyle = `rgba(225,245,255,${a})`; g.fillRect(x, 0, 1, 128); } for (let k = 0; k < 40; k++) { g.fillStyle = 'rgba(255,255,255,0.8)'; g.fillRect((k * 37) % 64, (k * 53) % 128, 1, 6 + (k % 5) * 3); } this.flowTex = new THREE.CanvasTexture(cv); this.flowTex.wrapS = this.flowTex.wrapT = THREE.RepeatWrapping; this.flowTex.colorSpace = THREE.SRGBColorSpace; this.flowTex.userData.keep = true; }
+    const m = new THREE.MeshStandardMaterial({ map: this.flowTex, transparent: true, opacity: 0.93, roughness: 0.1, depthWrite: false, emissive: new THREE.Color('#9fdcff'), emissiveIntensity: 0.12 }); return m; }
+  /** Darker deep-end in the middle of the pool floor (reads as depth under the water). */
+  private depthGrad() { if (this.depthTex) return this.depthTex; const cv = document.createElement('canvas'); cv.width = cv.height = 128; const g = cv.getContext('2d')!; const gr = g.createRadialGradient(64, 64, 4, 64, 64, 64); gr.addColorStop(0, 'rgba(4,38,70,0.55)'); gr.addColorStop(0.6, 'rgba(4,38,70,0.25)'); gr.addColorStop(1, 'rgba(4,38,70,0)'); g.fillStyle = gr; g.fillRect(0, 0, 128, 128); this.depthTex = new THREE.CanvasTexture(cv); this.depthTex.colorSpace = THREE.SRGBColorSpace; this.depthTex.userData.keep = true; return this.depthTex; }
   private glowDecal() { if (this.glowTex) return this.glowTex; const cv = document.createElement('canvas'); cv.width = cv.height = 64; const g = cv.getContext('2d')!; const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.4, 'rgba(255,255,255,0.35)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); this.glowTex = new THREE.CanvasTexture(cv); return this.glowTex; }
-  private isSmall() { const s = this.v.renderer.getSize(new THREE.Vector2()); return Math.min(s.x, s.y) < 700 || matchMedia('(pointer: coarse)').matches; }
+  /** A real phone / tablet (touch-first device), not just a small window. */
+  private isSmall() { return isMobileDevice(); }
   /** Placed light fixtures → warm point lights (capped) + soft additive light pools on the ground; bulbs glow at night. */
-  private fixtures() { const v = this.v; const small = this.isSmall(); const cap = small ? 4 : 10; let n = 0;
+  private fixtures() { const v = this.v; let n = 0;
     const list = store.p.objects.filter(o => !o.hidden && FIXTURES[o.kind]); for (const o of list) { const [col, hf, reach] = FIXTURES[o.kind]; const it = CAT_BY_KEY[o.kind]; const wh = (store.p.walls[0]?.height || 2.75);
       const y = it?.ceiling ? wh - 0.15 : o.elev + o.h * hf; const outdoorish = !it?.ceiling && !['chandelier', 'pendant', 'sconce', 'lit-mirror'].includes(o.kind);
-      if (n < cap) { const l = new THREE.PointLight(col, 0, reach * (o.kind === 'can-grid' ? 1.4 : 1), 2); l.position.set(o.x, Math.max(0.15, y), o.y); l.userData.fixture = true; v.scene.add(l); this.lights.push(l); n++; }
+      { const l = new THREE.PointLight(col, 0, reach * (o.kind === 'can-grid' ? 1.4 : 1), 2); l.position.set(o.x, Math.max(0.15, y), o.y); l.userData.fixture = true; l.userData.poolish = /pool|spa|fountain|water|koi|sheer/.test(o.kind); v.scene.add(l); this.lights.push(l); n++; }
       if (outdoorish) { const r = Math.min(4, reach * 0.55); const dm = new THREE.MeshBasicMaterial({ map: this.glowDecal(), color: col, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0 }); const dc = new THREE.Mesh(new THREE.PlaneGeometry(r * 2, r * 2), dm); dc.rotation.x = -Math.PI / 2; dc.position.set(o.x, o.elev + 0.03, o.y); dc.userData.decal = true; dc.renderOrder = 2; v.scene.add(dc); this.decals.push(dc); } }
+    // one budget for every night light (pool, fixtures, room glow, window bounce): pool lights first, then the fixtures nearest the camera
+    const cap = this.isSmall() ? 6 : 16; const cam = v.camera.position; const pri = (l: THREE.PointLight) => l.userData.pool || l.userData.poolish ? 0 : l.userData.fixture ? 1 + l.position.distanceTo(cam) / 1000 : l.userData.room ? 3 : 4;
+    const keep = [...this.lights].sort((a, b) => pri(a) - pri(b)); for (const l of keep.slice(cap)) l.parent?.remove(l); this.lights = keep.slice(0, cap); n = this.lights.filter(l => l.userData.fixture).length;
     this.fixtureLights = n;
     v.model.traverse((o: any) => { const m = o.material; if (!o.isMesh || !m || Array.isArray(m) || !m.emissive) return; if (m.userData.bulb || m.emissiveIntensity >= 0.9) { if (m.userData.baseE === undefined) m.userData.baseE = m.emissiveIntensity; this.bulbs.push({ m, k: m.userData.baseE }); } }); }
   /** After each 3D rebuild: textures, shadows, water, lights. */
@@ -99,7 +105,7 @@ export class Presenter {
     v.model.traverse((o: any) => {
       if (!o.isMesh) return; if (o.userData?.contact) { o.castShadow = false; o.receiveShadow = false; return; } o.castShadow = true; o.receiveShadow = true;
       if (o.userData?.kind === 'room' && o.userData.floor) { if (o.userData.floor === 'pool') { o.material = this.waterMat(); o.castShadow = false; } else { const m = this.floorMat(o.userData.floor); if (m) { o.material = m; o.castShadow = false; } } }
-      if (o.material?.userData?.poolFloor) { o.material = new THREE.MeshStandardMaterial({ map: this.causticTex(), roughness: 0.55, emissive: new THREE.Color('#0b3550'), emissiveIntensity: 0 }); o.material.userData.causticFloor = true; o.castShadow = false; }
+      if (o.material?.userData?.poolFloor) { o.material = new THREE.MeshStandardMaterial({ map: this.causticTex(), roughness: 0.55, emissive: new THREE.Color('#0b3550'), emissiveIntensity: 0 }); o.material.userData.causticFloor = true; o.castShadow = false; const bb = new THREE.Box3().setFromObject(o), sz = bb.getSize(new THREE.Vector3()), cc = bb.getCenter(new THREE.Vector3()); if (sz.x > 0.5 && sz.z > 0.5) { const dm = new THREE.MeshBasicMaterial({ map: this.depthGrad(), transparent: true, depthWrite: false, opacity: 0.75 }); const dc = new THREE.Mesh(new THREE.PlaneGeometry(sz.x, sz.z), dm); dc.rotation.x = -Math.PI / 2; dc.position.set(cc.x, bb.max.y + 0.006, cc.z); dc.userData.depth = true; dc.renderOrder = 1; v.scene.add(dc); this.decals.push(dc); } }
       if (o.material?.userData?.flow) { o.material = this.flowMat(); o.castShadow = false; }
       const m = o.material as any; if (m?.transparent && m.opacity < 0.95) { m.depthWrite = false; o.castShadow = false; }
       if (m?.color && !m.map && m.transparent && m.opacity < 0.95 && m.opacity > 0.5 && m.color.b > 0.4 && m.color.b > m.color.r * 3 && !m.transmission && !(m.metalness > 0.5)) { const pc = new THREE.Box3().setFromObject(o).getCenter(new THREE.Vector3()); if (!indoor(pc)) { o.material = this.waterMat(); o.castShadow = false; pools.push(pc); } }
@@ -126,11 +132,12 @@ export class Presenter {
     (v.scene as any).environmentIntensity = 0.06 + 0.7 * day * (1 - 0.3 * gold); (v.scene as any).backgroundIntensity = night > 0.3 ? 1 : 0.35 + 0.65 * day;
     if (!v.dollhouse && this.sky) v.scene.background = night > 0.3 ? this.duskSky() : this.sky;
     const deep = THREE.MathUtils.smoothstep(t, 0.9, 1);
-    for (const l of this.lights) l.intensity = l.userData.fixture ? 9 * night : l.userData.portal ? 0.5 * day + 2.2 * night : l.userData.pool ? 7 * night : 7 * night + 0.6 * day;
-    for (const d of this.decals) (d.material as THREE.MeshBasicMaterial).opacity = 0.55 * night;
+    for (const l of this.lights) { l.intensity = l.userData.fixture ? 4.5 * night : l.userData.portal ? 0.5 * day + 2.2 * night : l.userData.pool ? 4.5 * night : 7 * night + 0.6 * day; l.visible = l.intensity > 0.01; }
+    const dh = !!v.dollhouse; for (const d of this.decals) { if (d.userData.depth) continue; const op = dh ? 0 : 0.55 * night; (d.material as THREE.MeshBasicMaterial).opacity = op; d.visible = op > 0.01; }
+    (v as any).keepEmissive = night > 0.35; if (this.stars) this.stars.visible = false;
     for (const b of this.bulbs) b.m.emissiveIntensity = b.k * (0.35 + 2.2 * night);
-    if (this.bloom) { this.bloom.enabled = night > 0.35; this.bloom.strength = 0.22 + 0.12 * deep; }
-    if (deep > 0.5 && !v.dollhouse && this.sky) v.scene.background = this.nightBg();
+    if (this.bloom) { this.bloom.enabled = night > 0.35 && !dh; this.bloom.strength = 0.22 + 0.12 * deep; }
+    if (deep > 0.5 && !v.dollhouse && this.sky) { v.scene.background = this.nightBg(); this.starField().visible = true; }
     v.renderer.toneMappingExposure = (1.28 - 0.18 * gold * day + 0.1 * night) * ((store.p as any).style?.exposure || 1); v.hemi.color.set(gold > 0.15 ? '#ffd8b0' : '#fff4e2'); v.hemi.groundColor.set('#b8a58a');
   }
   /** Evening sky: deep blue overhead fading to a warm glow at the horizon (instead of a dimmed noon sky). */
@@ -142,8 +149,14 @@ export class Presenter {
   setMood(m: Mood) { this.mood = m; this.setTime(MOOD_T[m]); }
   /** Night sky: deep navy with a faint horizon glow and a few stars (procedural). */
   private nightBg() { if (this.nightSky) return this.nightSky; const cv = document.createElement('canvas'); cv.width = 512; cv.height = 256; const g = cv.getContext('2d')!; const gr = g.createLinearGradient(0, 0, 0, 256); gr.addColorStop(0, '#03060f'); gr.addColorStop(0.4, '#0a1430'); gr.addColorStop(0.5, '#27304f'); gr.addColorStop(0.53, '#101218'); gr.addColorStop(1, '#08090c'); g.fillStyle = gr; g.fillRect(0, 0, 512, 256);
-    for (let k = 0; k < 260; k++) { const x = (Math.sin(k * 91.7) * 0.5 + 0.5) * 512, y = (Math.sin(k * 37.3) * 0.5 + 0.5) * 118; g.fillStyle = `rgba(255,255,255,${0.3 + (k % 7) / 10})`; g.fillRect(x, y, k % 11 ? 1 : 2, k % 11 ? 1 : 2); }
     const t = new THREE.CanvasTexture(cv); t.mapping = THREE.EquirectangularReflectionMapping; t.colorSpace = THREE.SRGBColorSpace; this.nightSky = t; return t; }
+  /** Crisp stars: 1-2 px screen-space points on a far dome that follows the camera. */
+  starField() { if (this.stars) return this.stars; const n = 1400, pos = new Float32Array(n * 3), col = new Float32Array(n * 3); let s = 7; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+    for (let k = 0; k < n; k++) { const u = rnd() * Math.PI * 2, z = 0.06 + Math.pow(rnd(), 0.8) * 0.94, r = Math.sqrt(1 - z * z); pos.set([Math.cos(u) * r, z, Math.sin(u) * r], k * 3); const b = 0.45 + rnd() * 0.55; col.set([b, b, Math.min(1, b * 1.08)], k * 3); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    const m = new THREE.PointsMaterial({ size: 1.6, sizeAttenuation: false, vertexColors: true, transparent: true, depthWrite: false, fog: false, toneMapped: false }); m.userData.keep = true;
+    const p = new THREE.Points(g, m); p.frustumCulled = false; p.renderOrder = -10; p.userData.stars = true; p.onBeforeRender = (_r, _s, cam) => { p.position.copy(cam.position); const R = (cam as THREE.PerspectiveCamera).far * 0.9; p.scale.setScalar(R); p.updateMatrixWorld(); };
+    this.v.scene.add(p); this.stars = p; return p; }
   private setupComposer() {
     const v = this.v; if (this.composer) return; const R = v.renderer; const sz = R.getSize(new THREE.Vector2()); const small = Math.min(sz.x, sz.y) < 700 || matchMedia('(pointer: coarse)').matches;
     const rt = new THREE.WebGLRenderTarget(sz.x, sz.y, { type: THREE.HalfFloatType, samples: 4 }); // MSAA: crisp edges in Realistic
@@ -168,4 +181,6 @@ export class Presenter {
   tick(dt: number) { if (this.water?.normalMap) { this.water.normalMap.offset.x += dt * 0.02; this.water.normalMap.offset.y += dt * 0.013; } if (this.caustic) { this.caustic.offset.x += dt * 0.025; this.caustic.offset.y = Math.sin(performance.now() / 2400) * 0.05; } if (this.flowTex) this.flowTex.offset.y += dt * 0.9; }
 }
 
+/** Phone / tablet by user agent or a touch-only pointer — a small desktop window still gets the desktop light budget. */
+export function isMobileDevice() { const ua = navigator.userAgent || ''; return /Android|iPhone|iPad|iPod|Mobile|Silk/i.test(ua) || (matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches); }
 function hashStr(s: string) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); }

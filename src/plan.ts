@@ -2,7 +2,7 @@ import * as SK from './sketch';
 import { drawChainDims, drawNorth } from './dims';
 import { PATTERNS, patternTex } from './patterns';
 /** 2D plan floor texture overlays (subtle, real scale). */
-const FLOOR_PAT: Record<string, string> = { tile: 'tilestraight', wood: 'plankoak', lvp: 'plankoak', darkwood: 'plankoak', graytile: 'tileoffset', marble: 'tilestraight', pavers: 'travpav', travertine: 'travpav' };
+const FLOOR_PAT: Record<string, string> = { tile: 'tilestraight', wood: 'plankoak', lvp: 'plankoak', darkwood: 'plankoak', graytile: 'tileoffset', marble: 'tilestraight', pavers: 'travpav', travertine: 'travpav', concrete: 'concrete', stamped: 'stamped' };
 const patCache = new WeakMap<CanvasRenderingContext2D, Map<string, CanvasPattern | null>>();
 function floorPattern(c: CanvasRenderingContext2D, key: string): CanvasPattern | null { let m = patCache.get(c); if (!m) { m = new Map(); patCache.set(c, m); } if (m.has(key)) return m.get(key)!; const t = patternTex(key); let p: CanvasPattern | null = null;
   try { p = c.createPattern(t!.image as HTMLCanvasElement, 'repeat'); const k = PATTERNS[key].tile / 512; p?.setTransform(new DOMMatrix([k, 0, 0, k, 0, 0])); } catch { p = null; } m.set(key, p); return p; }
@@ -703,7 +703,7 @@ export function drawPlan(c: CanvasRenderingContext2D, P0: Project, v: ViewXf, W:
       label(c, s.x, s.y, fmtLen(L, { short: v.scale < 25 }), r.outdoor ? '#2b8a3e' : '#1864ab', 10, ang, 'rgba(255,255,255,0.6)'); }
   }
   for (const ob of P.objects) { if (Math.min(ob.w, ob.d) * v.scale < 40) continue; const big = ob.kind === 'cage' || ob.kind === 'pergola'; const off = big ? ob.d / 2 - 0.6 : 0; const nt2 = NET.get(ob.id); if (nt2 && nt2.cut && nt2.area < 1e-3) continue; const ce2 = nt2?.cut && nt2.cuttable ? netCenter(nt2) : null; const s = ce2 ? toS(ce2) : toS({ x: ob.x + Math.sin(ob.rot) * off, y: ob.y - Math.cos(ob.rot) * off }); label(c, s.x, s.y, ob.name, '#333', 10, 0, big ? 'rgba(255,255,255,0.7)' : ''); }
-  if (o.chain && o.dims !== false && (P0 as any).chainDims !== false) drawChainDims(c, P, toS, v.scale, label, !!o.print);
+  if (o.chain && (P0 as any).chainDims !== false) drawChainDims(c, P, toS, v.scale, label, !!o.print);
   for (const m of P.measures) { const s = toS({ x: (m.a.x + m.b.x) / 2, y: (m.a.z + m.b.z) / 2 }); const L = Math.hypot(m.b.x - m.a.x, m.b.y - m.a.y, m.b.z - m.a.z); label(c, s.x, s.y - 12, fmtLen(L), '#7048e8', 11); }
 }
 

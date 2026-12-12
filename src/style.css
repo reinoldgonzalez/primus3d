@@ -112,7 +112,7 @@ label.btn { display: inline-flex; align-items: center; justify-content: center; 
 /* customer view-only link */
 body.viewer #dock, body.viewer #menuBtn, body.viewer #undo, body.viewer #redo, body.viewer #saved, body.viewer #ctxbar, body.viewer #views button[data-v="photo"], body.viewer #totals .tot, body.viewer #shareBtn { display: none !important; }
 body.viewer #app { grid-template-columns: minmax(0, 1fr) !important; } body.viewer #stage { grid-column: 1 !important; }
-#viewerbar { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(14px + var(--sb)); background: #fff; border-radius: 18px; padding: 8px 8px 8px 14px; box-shadow: 0 8px 30px #0004; display: flex; align-items: center; gap: 8px; font-weight: 700; z-index: 5; white-space: nowrap; }
+#viewerbar { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(14px + var(--sb)); background: #fff; border-radius: 18px; padding: 8px 8px 8px 14px; box-shadow: 0 8px 30px #0004; display: flex; align-items: center; gap: 8px; font-weight: 700; z-index: 5; white-space: nowrap; max-width: calc(100vw - 16px); flex-wrap: wrap; justify-content: center; box-sizing: border-box; }
 /* sunlight: high contrast for outdoors */
 body.sun { --bg: #ffffff; --ink: #000; --mut: #222; --line: #000; }
 body.sun #app { background: #fff; } body.sun .tool .tl, body.sun .muted, body.sun .cbtn small { color: #000; font-weight: 700; }
@@ -312,7 +312,8 @@ body:has(#viewerbar) #presbar .pacts, body:has(#viewerbar) #presbar .tiers { dis
 /* 📐 elevation sheet */
 #elev { position: absolute; inset: 0; z-index: 40; background: #fff; display: flex; flex-direction: column; }
 #elev .elevbar { display: flex; gap: 6px; align-items: center; padding: 6px 8px; border-bottom: 1px solid #e9ecef; overflow-x: auto; flex: 0 0 auto; }
-#elev .elevbar .inp { min-height: 36px; max-width: 46vw; } #elev .elevbar .chip { min-height: 36px; white-space: nowrap; }
+#elev .elevbar .inp { min-height: 36px; max-width: 46vw; min-width: 150px; flex: 1 1 150px; }
+@media (max-width: 560px) { #elev .elevbar { flex-wrap: wrap; overflow: visible; row-gap: 4px; } #elev .elevbar .inp { max-width: none; flex: 1 1 100%; order: 5; } #elev .elevbar .elt { display: none; } } #elev .elevbar .chip { min-height: 36px; white-space: nowrap; }
 #elevcv { flex: 1 1 auto; width: 100%; min-height: 0; }
 /* 🆚 option A/B */
 #compare { position: absolute; inset: 0; z-index: 40; background: #111; display: flex; flex-direction: column; }

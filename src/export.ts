@@ -13,11 +13,11 @@ function bounds(underlay: Underlay | null) {
 }
 
 /** Render the plan to a canvas at given pixel size with dimensions; returns canvas. */
-export function renderPlanCanvas(W: number, H: number, opts: { withBackground: boolean; underlay: Underlay | null }) {
-  const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const c = cv.getContext('2d')!;
+export function renderPlanCanvas(W: number, H: number, opts: { withBackground: boolean; underlay: Underlay | null; ss?: number; margin?: number }) {
+  const ss = opts.ss || 1; const cv = document.createElement('canvas'); cv.width = Math.round(W * ss); cv.height = Math.round(H * ss); const c = cv.getContext('2d')!; c.scale(ss, ss);
   c.fillStyle = '#ffffff'; c.fillRect(0, 0, W, H);
   const b = bounds(opts.underlay); const bw = Math.max(b.x1 - b.x0, 0.5), bh = Math.max(b.y1 - b.y0, 0.5);
-  const margin = 150; const scale = Math.min((W - margin * 2) / bw, (H - margin * 2) / bh);
+  const margin = opts.margin ?? 150; const scale = Math.min((W - margin * 2) / bw, (H - margin * 2) / bh);
   const v: ViewXf = { cx: (b.x0 + b.x1) / 2, cy: (b.y0 + b.y1) / 2, scale };
   drawPlan(c, store.p, v, W, H, { chain: true, grid: false, dims: true, sel: null, underlay: opts.withBackground ? opts.underlay : null, handles: false, print: true, bg: opts.withBackground });
   return { canvas: cv, scale };

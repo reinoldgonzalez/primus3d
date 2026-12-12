@@ -83,7 +83,7 @@ export class View3D {
     disposeGroup(this.model); this.model.clear();
     const wallMat = new THREE.MeshStandardMaterial({ color: '#f4f1ea', roughness: 0.85 });
     const wallMats = new Map<string, THREE.Material>(); const wm = (c: string) => { if (!wallMats.has(c)) { const m = wallMat.clone(); (m as any).color.set(c); wallMats.set(c, m); } return wallMats.get(c)!; };
-    for (const w of P.walls) { const ww = this.lowWalls && this.mode === 'orbit' ? { ...w, height: Math.min(w.height, 1.0) } : w; if (wallArc(w)) { const cg = buildCurvedWall(ww as Wall, wm(w.color || '#f4f1ea'), this.dollhouse); cg.userData.wallGroup = true; this.model.add(cg); continue; } const sides = (w.insideFinish || w.outsideFinish) ? sideMats(P, w, wm(w.color || '#f4f1ea')) : null; const wg = buildWall(P, ww as Wall, wm(w.color || '#f4f1ea'), this.showHeaders && this.mode === 'orbit' && !this.presenting, sides); wg.userData.wallGroup = true; if (this.dollhouse) { const L = wallLen(w), d = wallDir(w); const cap = new THREE.Mesh(new THREE.BoxGeometry(L + w.thickness, 0.012, w.thickness + 0.004), CAP_MAT); cap.position.set((w.a.x + w.b.x) / 2, ww.height + 0.006, (w.a.y + w.b.y) / 2); cap.rotation.y = -Math.atan2(d.y, d.x); cap.userData = { kind: 'wall', id: w.id }; wg.add(cap); } this.model.add(wg); }
+    for (const w of P.walls) { const ww = this.lowWalls && this.mode === 'orbit' ? { ...w, height: Math.min(w.height, 1.0) } : w; if (wallArc(w)) { const cg = buildCurvedWall(ww as Wall, wm(w.color || '#f4f1ea'), this.dollhouse); cg.userData.wallGroup = true; this.model.add(cg); continue; } const sides = (w.insideFinish || w.outsideFinish || w.insideColor || w.outsideColor) ? sideMats(P, w, wm(w.color || '#f4f1ea'), wm) : null; const wg = buildWall(P, ww as Wall, wm(w.color || '#f4f1ea'), this.showHeaders && this.mode === 'orbit' && !this.presenting, sides); wg.userData.wallGroup = true; if (this.dollhouse) { const L = wallLen(w), d = wallDir(w); const cap = new THREE.Mesh(new THREE.BoxGeometry(L + w.thickness, 0.012, w.thickness + 0.004), CAP_MAT); cap.position.set((w.a.x + w.b.x) / 2, ww.height + 0.006, (w.a.y + w.b.y) / 2); cap.rotation.y = -Math.atan2(d.y, d.x); cap.userData = { kind: 'wall', id: w.id }; wg.add(cap); } this.model.add(wg); }
     this.walkSegs = walkSegments(P);
     if (P.mockups?.length && !P.mockHidden) this.model.add(buildMockups(P.mockups));
     // pool screen cages on areas
@@ -368,7 +368,7 @@ export class View3D {
     if (this.needsBuild) this.build(); const R = this.renderer; const size = R.getSize(new THREE.Vector2()); const pr = R.getPixelRatio();
     const maxT = Math.min(4096, (R.capabilities as any).maxTextureSize || 4096); let ow = Math.round(size.x * scale), oh = Math.round(size.y * scale); const k0 = Math.min(1, 2560 / Math.max(ow, oh)); ow = Math.round(ow * k0); oh = Math.round(oh * k0);
     let ss = Math.min(2, maxT / Math.max(ow, oh)); ss = Math.min(ss, Math.sqrt(6e6 / (ow * oh))); ss = Math.max(1, ss); const W = Math.round(ow * ss), H = Math.round(oh * ss); // ≤ ~6 MP render: safe on iPhone
-    const hv = this.handles.visible, gv = this.grid.visible, mv = this.marks.visible; this.handles.visible = false; this.marks.visible = false; if (!this.presenting) this.grid.visible = false; const em: [any, number][] = []; this.model.traverse((m: any) => { const mt = m.material; if (mt?.emissiveIntensity) { em.push([mt, mt.emissiveIntensity]); mt.emissiveIntensity = 0; } });
+    const hv = this.handles.visible, gv = this.grid.visible, mv = this.marks.visible; this.handles.visible = false; this.marks.visible = false; if (!this.presenting) this.grid.visible = false; const em: [any, number][] = []; if (!(this as any).keepEmissive) this.model.traverse((m: any) => { const mt = m.material; if (mt?.emissiveIntensity) { em.push([mt, mt.emissiveIntensity]); mt.emissiveIntensity = 0; } });
     const out = document.createElement('canvas'); out.width = ow; out.height = oh;
     try { R.setPixelRatio(1); R.setSize(W, H, false); this.camera.aspect = W / H; this.camera.updateProjectionMatrix(); this.sizeHook?.(W, H); this.renderFrame();
       const c = out.getContext('2d')!; c.imageSmoothingEnabled = true; (c as any).imageSmoothingQuality = 'high'; c.drawImage(R.domElement, 0, 0, ow, oh);
@@ -376,21 +376,21 @@ export class View3D {
     // the screen is back to normal before the (slow) PNG encode
     return await new Promise<Blob>((res, rej) => out.toBlob(b => b ? res(b) : rej(new Error('snapshot failed')), 'image/png'));
   }
-  screenshot(): string { this.renderer.render(this.scene, this.camera); return this.renderer.domElement.toDataURL('image/png'); }
+  screenshot(): string { if (this.needsBuild) this.build(); this.renderFrame(); return this.renderer.domElement.toDataURL('image/png'); }
 }
 
 function lbl(html: string, x: number, y: number, z: number, cls: string) { const d = document.createElement('div'); d.className = 'l3 ' + cls; d.innerHTML = html; const o = new CSS2DObject(d); o.position.set(x, y, z); return o; }
 export function disposeGroup(g: THREE.Object3D) {
-  g.traverse((m: any) => { if (m.geometry) m.geometry.dispose(); if (m.material) (Array.isArray(m.material) ? m.material : [m.material]).forEach((x: any) => { if (x.userData?.keep) return; for (const k in x) if (x[k]?.isTexture) x[k].dispose(); x.dispose(); }); if (m.isCSS2DObject) m.element.remove(); });
+  g.traverse((m: any) => { if (m.geometry) m.geometry.dispose(); if (m.material) (Array.isArray(m.material) ? m.material : [m.material]).forEach((x: any) => { if (x.userData?.keep) return; for (const k in x) if (x[k]?.isTexture && !x[k].userData?.keep) x[k].dispose(); x.dispose(); }); if (m.isCSS2DObject) m.element.remove(); });
 }
 
 /** Wall mesh with holes for openings, built from boxes (no CSG needed). */
 /** [left side (+n), right side] materials for a wall with inside / outside finishes. Inside = the side whose probe point lands in an indoor room. */
-function sideMats(P: Project, w: Wall, paint: THREE.Material): [THREE.Material, THREE.Material] {
+function sideMats(P: Project, w: Wall, paint: THREE.Material, wmf?: (c: string) => THREE.Material): [THREE.Material, THREE.Material] {
   const d = wallDir(w), n = { x: -d.y, y: d.x }, m = { x: (w.a.x + w.b.x) / 2, y: (w.a.y + w.b.y) / 2 }; const off = w.thickness / 2 + 0.25;
   const inner = P.rooms.filter(r => !r.outdoor && r.pts.length >= 3).map(r => roomOutline(r)); const isIn = (q: { x: number; y: number }) => inner.some(pl => pointInPoly(q, pl));
   const L = isIn({ x: m.x + n.x * off, y: m.y + n.y * off }), R = isIn({ x: m.x - n.x * off, y: m.y - n.y * off }); const leftInside = L || !R;
-  const fin = (k?: string) => (k && patternMat(k)) || paint; const inM = fin(w.insideFinish), outM = fin(R && L ? w.insideFinish : w.outsideFinish);
+  const fin = (k?: string, col?: string) => (k && patternMat(k)) || (col && wmf ? wmf(col) : paint); const inM = fin(w.insideFinish, w.insideColor), outM = R && L ? inM : fin(w.outsideFinish, w.outsideColor);
   return leftInside ? [inM, R ? inM : outM] : [outM, inM];
 }
 function buildWall(P: Project, w: Wall, mat: THREE.Material, showHeaders = true, sides: [THREE.Material, THREE.Material] | null = null): THREE.Group {

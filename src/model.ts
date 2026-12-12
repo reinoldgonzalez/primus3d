@@ -4,7 +4,7 @@ import { CAT_BY_KEY, MATS } from './catalog';
 export interface Pt { x: number; y: number }
 export interface V3 { x: number; y: number; z: number }
 export interface Wall { id: string; a: Pt; b: Pt; thickness: number; height: number; color: string; hidden?: boolean; /** curved wall: signed bulge (sagitta, m) at the chord middle, + = to the left of a→b; 0 / missing = straight */ curve?: number;
-  /** per-side finish (PATTERNS key; missing = paint in `color`). Inside = the side facing a room. */ insideFinish?: string; outsideFinish?: string }
+  /** per-side finish (PATTERNS key; missing = paint in `color`). Inside = the side facing a room. */ insideFinish?: string; outsideFinish?: string; /** per-side solid paint (falls back to color) */ insideColor?: string; outsideColor?: string }
 export type OpeningKind = 'door' | 'window' | 'opening' | 'slider';
 export interface Opening { id: string; kind: OpeningKind; style?: string; wallId: string; t: number; width: number; height: number; sill: number; flip: boolean; hingeRight: boolean; hidden?: boolean; /** header over the opening (HEADERS key) */ header?: string }
 export interface Room { id: string; name: string; pts: Pt[]; floor: string; ceilingHeight: number; showCeiling: boolean; outdoor?: boolean; smooth?: boolean; curb?: boolean; thickness?: number; hidden?: boolean }
