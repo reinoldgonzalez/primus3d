@@ -32,8 +32,11 @@ export class View3D {
   dollhouse = false; eyeH = 1.6; walkSegs: { ax: number; ay: number; bx: number; by: number; r: number }[] = [];
   glide: { fx: number; fz: number; tx: number; tz: number; t: number; dur: number } | null = null; walkTarget: { x: number; z: number; stuck: number } | null = null;
   tour: { curve: THREE.CatmullRomCurve3; t: number; dur: number } | null = null; onWalkTick: (() => void) | null = null; onWallTap: ((kind: string, id: string, floor?: string) => void) | null = null;
+  private dirty = 2; private renders = 0; private inCtrl = false; isAnimating: (() => boolean) | null = null;
+  requestRender(frames = 2) { if (frames > this.dirty) this.dirty = frames; }
+  renderCount() { return this.renders; }
   getYaw() { return this.yaw; }
-  renderFrame() { if (this.renderFn) this.renderFn(); else this.renderer.render(this.scene, this.camera); }
+  renderFrame() { this.renders++; if (this.renderFn) this.renderFn(); else this.renderer.render(this.scene, this.camera); }
 
   constructor(public host: HTMLElement, public hooks: Hooks3D) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -44,8 +47,9 @@ export class View3D {
     this.renderer.domElement.addEventListener('webglcontextrestored', () => { this.needsBuild = true; this.resize(); }, false);
     this.labels = new CSS2DRenderer(); this.labels.domElement.className = 'labels3d'; host.appendChild(this.labels.domElement);
     this.camera = new THREE.PerspectiveCamera(55, 1, 0.05, 2000); this.camera.position.set(8, 9, 12);
-    this.controls = new OrbitControls(this.camera, this.renderer.domElement); this.controls.enableDamping = true; this.controls.zoomToCursor = true; this.controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN }; this.controls.zoomSpeed = 1.2; this.controls.screenSpacePanning = true; this.controls.maxPolarAngle = Math.PI * 0.495;
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement); this.controls.enableDamping = true; this.controls.dampingFactor = 0.12; this.controls.zoomToCursor = true; this.controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN }; this.controls.zoomSpeed = 1.2; this.controls.screenSpacePanning = true; this.controls.maxPolarAngle = Math.PI * 0.495;
     this.controls.target.set(0, 0, 0);
+    this.controls.addEventListener('change', () => { if (!this.inCtrl) this.requestRender(2); });
     this.scene.background = new THREE.Color('#dfe7ee');
     this.hemi = new THREE.HemisphereLight(0xffffff, 0x8d8a80, 1.6); this.scene.add(this.hemi);
     const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(10, 20, 8); this.scene.add(sun, sun.target); this.sun = sun;
@@ -53,17 +57,17 @@ export class View3D {
     ground.rotation.x = -Math.PI / 2; ground.position.y = -0.005; ground.name = 'ground'; this.scene.add(ground); this.ground = ground;
     const grid = new THREE.GridHelper(200, 200 / 0.3048 | 0, 0xb7bfae, 0xc5ccbb); (grid.material as any).opacity = 0.35; (grid.material as any).transparent = true; grid.position.y = -0.003; this.scene.add(grid); this.grid = grid;
     this.scene.add(this.model, this.scanHolder, this.marks, this.handles);
-    store.on(w => { if (w !== 'select') this.needsBuild = true; else this.highlight(); });
+    store.on(w => { if (w !== 'select') this.needsBuild = true; else this.highlight(); this.requestRender(2); });
     new ResizeObserver(() => this.resize()).observe(host);
     const el = this.renderer.domElement;
-    el.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse') el.style.cursor = e.button === 0 ? 'grabbing' : 'move'; this.onDown(e); }); el.addEventListener('pointerup', () => this.syncCursor()); el.addEventListener('pointerenter', () => this.syncCursor()); el.addEventListener('contextmenu', e => e.preventDefault());
-     el.addEventListener('pointermove', e => this.onMove(e)); el.addEventListener('pointerup', e => this.onUp(e));
-    window.addEventListener('keydown', e => { if (this.active && this.mode === 'walk' && !(e.target as any)?.closest?.('input,textarea,select')) this.keys.add(e.key.toLowerCase()); });
+    el.addEventListener('pointerdown', e => { this.requestRender(3); if (e.pointerType === 'mouse') el.style.cursor = e.button === 0 ? 'grabbing' : 'move'; this.onDown(e); }); el.addEventListener('pointerup', () => { this.syncCursor(); this.requestRender(2); }); el.addEventListener('pointerenter', () => this.syncCursor()); el.addEventListener('wheel', () => this.requestRender(4), { passive: true }); el.addEventListener('contextmenu', e => e.preventDefault());
+     el.addEventListener('pointermove', e => { if (this.pointers.size || this.drag) this.requestRender(2); this.onMove(e); }); el.addEventListener('pointerup', e => { this.onUp(e); this.requestRender(2); });
+    window.addEventListener('keydown', e => { if (this.active && this.mode === 'walk' && !(e.target as any)?.closest?.('input,textarea,select')) { this.keys.add(e.key.toLowerCase()); this.requestRender(2); } });
     window.addEventListener('keyup', e => this.keys.delete(e.key.toLowerCase()));
     this.renderer.setAnimationLoop(t => this.loop(t));
   }
-  resize() { const r = this.host.getBoundingClientRect(); if (!r.width) return; this.renderer.setSize(r.width, r.height); this.labels.setSize(r.width, r.height); this.camera.aspect = r.width / r.height; this.camera.updateProjectionMatrix(); }
-  setActive(a: boolean) { this.active = a; if (a) { this.resize(); this.needsBuild = true; } }
+  resize() { const r = this.host.getBoundingClientRect(); if (!r.width) return; this.renderer.setSize(r.width, r.height); this.labels.setSize(r.width, r.height); this.camera.aspect = r.width / r.height; this.camera.updateProjectionMatrix(); this.requestRender(2); }
+  setActive(a: boolean) { this.active = a; if (a) { this.resize(); this.needsBuild = true; this.requestRender(3); } }
 
   // ------------- build model -------------
   aerial: THREE.Group | null = null; aerialKey = ''; hemi!: THREE.HemisphereLight; sun!: THREE.DirectionalLight; ground!: THREE.Mesh; grid!: THREE.GridHelper;
@@ -227,27 +231,40 @@ export class View3D {
     const b = new THREE.Box3().setFromObject(this.model); if (this.scanObj && store.p.scan?.visible) b.union(new THREE.Box3().setFromObject(this.scanHolder));
     if (b.isEmpty()) b.set(new THREE.Vector3(-3, 0, -3), new THREE.Vector3(3, 2.7, 3));
     const c = b.getCenter(new THREE.Vector3()); const s = b.getSize(new THREE.Vector3()).length();
-    this.controls.target.copy(c); this.camera.position.set(c.x + s * 0.55, c.y + s * 0.75, c.z + s * 0.75); this.controls.update();
+    this.controls.target.copy(c); this.camera.position.set(c.x + s * 0.55, c.y + s * 0.75, c.z + s * 0.75); this.controls.update(); this.requestRender(2);
   }
-  setJoy(x: number, y: number) { this.joy.x = x; this.joy.y = y; }
+  setJoy(x: number, y: number) { this.joy.x = x; this.joy.y = y; if (x || y) this.requestRender(2); }
   loop(t: number) {
     if (!this.active) { this.lastT = t; return; }
     const dt = Math.min(0.1, (t - this.lastT) / 1000 || 0); this.lastT = t;
-    if (this.needsBuild) this.build();
+    if (this.needsBuild) { this.build(); this.requestRender(2); }
     if (this.mode === 'walk') {
       const sp = (this.keys.has('shift') ? 3 : 1.4) * dt; let f = -this.joy.y, s = this.joy.x;
       if (this.keys.has('w') || this.keys.has('arrowup')) f += 1; if (this.keys.has('s') || this.keys.has('arrowdown')) f -= 1;
       if (this.keys.has('a')) s -= 1; if (this.keys.has('d')) s += 1;
-      if (this.keys.has('arrowleft')) this.yaw += dt * 1.5; if (this.keys.has('arrowright')) this.yaw -= dt * 1.5;
+      let turn = 0; if (this.keys.has('arrowleft')) turn += 1; if (this.keys.has('arrowright')) turn -= 1;
+      const walking = !!(f || s || turn || this.tour || this.glide || this.walkTarget);
+      if (walking) this.requestRender(1);
+      if (turn) this.yaw += dt * 1.5 * turn;
       const fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw);
       if (f || s) { this.glide = null; this.walkTarget = null; this.tour = null; }
       if (this.tour) { const T = this.tour; T.t = Math.min(1, T.t + dt / T.dur); this.tourPose(T.t); if (T.t >= 1) this.tour = null; }
       else if (this.glide) { const G = this.glide; G.t = Math.min(1, G.t + dt / G.dur); const e = G.t * G.t * (3 - 2 * G.t); this.camera.position.x = G.fx + (G.tx - G.fx) * e; this.camera.position.z = G.fz + (G.tz - G.fz) * e; if (G.t >= 1) this.glide = null; }
       else if (this.walkTarget) { const W = this.walkTarget; const p = this.camera.position; const dx = W.x - p.x, dz = W.z - p.z, L = Math.hypot(dx, dz); if (L < 0.08) this.walkTarget = null; else { const st = Math.min(L, 2.2 * dt); const bx = p.x, bz = p.z; this.moveWalk(dx / L * st, dz / L * st); if (Math.hypot(p.x - bx, p.z - bz) < st * 0.2 && ++W.stuck > 12) this.walkTarget = null; } }
-      else this.moveWalk((fx * f + -fz * s) * sp, (fz * f + fx * s) * sp);
-      this.camera.position.y = this.eyeH; if (this.tour) { this.onWalkTick?.(); this.onTick?.(dt); this.renderFrame(); this.labels.render(this.scene, this.camera); return; }
-      this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ'); this.onWalkTick?.();
-    } else this.controls.update();
+      else if (f || s) this.moveWalk((fx * f + -fz * s) * sp, (fz * f + fx * s) * sp);
+      this.camera.position.y = this.eyeH;
+      if (this.tour) { this.dirty = Math.max(0, this.dirty - 1); this.onWalkTick?.(); this.onTick?.(dt); this.renderFrame(); this.labels.render(this.scene, this.camera); return; }
+      this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ'); if (walking) this.onWalkTick?.();
+    } else if (this.dirty > 0) {
+      const p0 = this.camera.position, t0 = this.controls.target;
+      const px = p0.x, py = p0.y, pz = p0.z, tx = t0.x, ty = t0.y, tz = t0.z;
+      this.inCtrl = true; this.controls.update(); this.inCtrl = false;
+      const moved = Math.hypot(p0.x - px, p0.y - py, p0.z - pz) + Math.hypot(t0.x - tx, t0.y - ty, t0.z - tz);
+      if (moved > 2e-3) this.requestRender(2);
+    }
+    if (this.isAnimating?.()) this.requestRender(1);
+    if (this.dirty <= 0) return;
+    this.dirty--;
     this.onTick?.(dt);
     this.renderFrame(); this.labels.render(this.scene, this.camera);
   }
@@ -341,8 +358,8 @@ export class View3D {
       });
     }
   }
-  addMark(p: THREE.Vector3) { const s = new THREE.Mesh(new THREE.SphereGeometry(0.04), new THREE.MeshBasicMaterial({ color: '#e03131', depthTest: false })); s.renderOrder = 11; s.position.copy(p); this.marks.add(s); }
-  clearMarks() { disposeGroup(this.marks); this.marks.clear(); this.pendA = null; }
+  addMark(p: THREE.Vector3) { const s = new THREE.Mesh(new THREE.SphereGeometry(0.04), new THREE.MeshBasicMaterial({ color: '#e03131', depthTest: false })); s.renderOrder = 11; s.position.copy(p); this.marks.add(s); this.requestRender(2); }
+  clearMarks() { disposeGroup(this.marks); this.marks.clear(); this.pendA = null; this.requestRender(2); }
   setTool(t: Tool3D) { this.tool = t; this.clearMarks(); this.syncCursor(); }
   /** Walk move with wall collision: a 0.25 m circle slides along solid walls; door openings are gaps. */
   moveWalk(dx: number, dz: number) {
@@ -352,7 +369,7 @@ export class View3D {
         if (d < min) { if (d > 1e-6) { x = qx + (x - qx) / d * min; z = qy + (z - qy) / d * min; } else { x = p.x; z = p.z; } } }
       p.x = x; p.z = z; }
   }
-  glideTo(x: number, z: number, dur = 0.9) { this.walkTarget = null; this.tour = null; const q = this.inRoom(x, z); const p = this.camera.position; this.glide = { fx: p.x, fz: p.z, tx: q.x, tz: q.y, t: 0, dur }; }
+  glideTo(x: number, z: number, dur = 0.9) { this.walkTarget = null; this.tour = null; const q = this.inRoom(x, z); const p = this.camera.position; this.glide = { fx: p.x, fz: p.z, tx: q.x, tz: q.y, t: 0, dur }; this.requestRender(2); }
   /** A standing spot inside a room: the point itself when it is in a room, else the middle of the nearest (or, for spawn, the largest) indoor room; kept 0.3 m off the walls. */
   inRoom(x: number, z: number, spawn = false): { x: number; y: number } {
     const P = store.p; const R = P.rooms.filter(r => !r.outdoor && !r.hidden && r.pts.length >= 3).map(r => { const ol = roomOutline(r); let c = polyCentroid(ol); if (!pointInPoly(c, ol)) { for (let i = 0; i < ol.length; i++) { const q = { x: (ol[i].x + ol[(i + 2) % ol.length].x) / 2, y: (ol[i].y + ol[(i + 2) % ol.length].y) / 2 }; if (pointInPoly(q, ol)) { c = q; break; } } } return { ol, c, a: polyArea(ol) }; });
@@ -362,9 +379,9 @@ export class View3D {
       return pointInPoly({ x: px, y: pz }, pick.ol) ? { x: px, y: pz } : pick.c; }
     pick = spawn ? R.reduce((a, b) => (b.a > a.a ? b : a)) : R.reduce((a, b) => (Math.hypot(b.c.x - x, b.c.y - z) < Math.hypot(a.c.x - x, a.c.y - z) ? b : a)); return pick.c;
   }
-  setYaw(y: number) { this.yaw = y; this.pitch = 0; }
+  setYaw(y: number) { this.yaw = y; this.pitch = 0; this.requestRender(2); }
   tourPose(t: number) { const T = this.tour; if (!T) return; const c = T.curve; const L = c.getLength() || 1; const p = c.getPointAt(Math.min(1, t)); const q = c.getPointAt(Math.min(1, t + 1.2 / L)); this.camera.position.set(p.x, this.eyeH, p.z); if (q.distanceTo(p) > 0.05) { const want = Math.atan2(-(q.x - p.x), -(q.z - p.z)); let d = want - this.yaw; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; this.yaw += d * 0.12; } this.pitch = -0.04; this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ'); }
-  startTour(pts: { x: number; y: number }[], speed = 1.0) { if (pts.length < 2) return 0; const curve = new THREE.CatmullRomCurve3(pts.map(q => new THREE.Vector3(q.x, this.eyeH, q.y)), false, 'centripetal'); const dur = Math.max(8, Math.min(60, curve.getLength() / speed)); this.glide = null; this.walkTarget = null; this.tour = { curve, t: 0, dur }; this.camera.position.set(pts[0].x, this.eyeH, pts[0].y); this.yaw = Math.atan2(-(pts[1].x - pts[0].x), -(pts[1].y - pts[0].y)); return dur; }
+  startTour(pts: { x: number; y: number }[], speed = 1.0) { if (pts.length < 2) return 0; const curve = new THREE.CatmullRomCurve3(pts.map(q => new THREE.Vector3(q.x, this.eyeH, q.y)), false, 'centripetal'); const dur = Math.max(8, Math.min(60, curve.getLength() / speed)); this.glide = null; this.walkTarget = null; this.tour = { curve, t: 0, dur }; this.camera.position.set(pts[0].x, this.eyeH, pts[0].y); this.yaw = Math.atan2(-(pts[1].x - pts[0].x), -(pts[1].y - pts[0].y)); this.requestRender(2); return dur; }
   /** Clean high-res PNG: rendered at 2x the output size and scaled down (supersampled), UI hidden. */
   async snapshot(scale = 2, type = 'image/png', quality = 0.88): Promise<Blob> {
     if (this.needsBuild) this.build(); const R = this.renderer; const size = R.getSize(new THREE.Vector2()); const pr = R.getPixelRatio();

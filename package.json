@@ -16,12 +16,14 @@
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^6.5.438",
     "polygon-clipping": "^0.15.7",
+    "qrcode-generator": "^2.0.4",
     "signature_pad": "^5.1.8",
     "straight-skeleton": "1.1.0",
     "tesseract.js": "^7.0.0",
     "three": "^0.187.0"
   },
   "devDependencies": {
+    "@types/qrcode-generator": "^0.0.16",
     "@types/three": "^0.187.0",
     "typescript": "^5.9.3",
     "vite": "^6.4.6",

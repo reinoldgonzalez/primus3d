@@ -30,7 +30,7 @@ export class Presenter {
   private mats = new Map<string, THREE.MeshStandardMaterial>(); private water: THREE.MeshPhysicalMaterial | null = null; private lights: THREE.PointLight[] = [];
   private saved: any = null; composer: EffectComposer | null = null; private gtao: GTAOPass | null = null; ao = true; mood: Mood = 'day'; sheet: THREE.Group | null = null;
   private texCache = new Map<string, THREE.Texture>(); private groundMat: THREE.MeshStandardMaterial | null = null; private ro: ResizeObserver | null = null; private sheetKey = '';
-  private ctr = new THREE.Vector3(); private rad = 12; private dusk: THREE.Texture | null = null; private nightSky: THREE.Texture | null = null; stars: THREE.Points | null = null; private depthTex: THREE.CanvasTexture | null = null;
+  private ctr = new THREE.Vector3(); private rad = 12; private dusk: THREE.Texture | null = null; private nightSky: THREE.Texture | null = null; stars: THREE.Points | null = null; private hasWater = false; private depthTex: THREE.CanvasTexture | null = null;
   bloom: UnrealBloomPass | null = null; private caustic: THREE.CanvasTexture | null = null; private flowTex: THREE.CanvasTexture | null = null; private glowTex: THREE.CanvasTexture | null = null; private bulbs: { m: THREE.MeshStandardMaterial; k: number }[] = []; private decals: THREE.Mesh[] = []; fixtureLights = 0;
   constructor(public v: View3D) {}
   private tex(name: string, kind: 'c' | 'n' | 'r', size: number) {
@@ -58,7 +58,7 @@ export class Presenter {
     v.ground.material = this.groundMat; v.ground.receiveShadow = true;
     // PlaneGeometry UVs are 0..1: scale to meters
     for (const k of ['map', 'normalMap'] as const) { const t = (v.ground.material as any)[k] as THREE.Texture; t.repeat.set(400 / 2.5, 400 / 2.5); }
-    v.onBuilt = () => this.decorate(); v.onTick = dt => this.tick(dt);
+    v.onBuilt = () => this.decorate(); v.onTick = dt => this.tick(dt); v.isAnimating = () => this.on && this.hasWater;
     if (!this.sky) { try { const hdr = await new HDRLoader().loadAsync(`${BASE}pbr/sky.hdr`); hdr.mapping = THREE.EquirectangularReflectionMapping; this.sky = hdr; const pm = new THREE.PMREMGenerator(v.renderer); this.env = pm.fromEquirectangular(hdr).texture; pm.dispose(); } catch (e) { console.warn('sky', e); } }
     if (!this.on) return;
     if (this.sky) { v.scene.background = this.sky; v.scene.environment = this.env; }
@@ -70,7 +70,7 @@ export class Presenter {
     v.scene.background = s.bg; v.scene.environment = null; v.showDims = s.dims; v.grid.visible = s.grid; v.ground.material = s.groundMat;
     this.setDollhouse(false, true); v.ground.visible = true; if (v.aerial) v.aerial.visible = s.aerial !== false; v.presenting = false;
     v.renderFn = null; v.sizeHook = null; this.ro?.disconnect(); this.ro = null; this.gtao?.dispose(); this.bloom?.dispose(); if (this.stars) { this.stars.parent?.remove(this.stars); this.stars.geometry.dispose(); (this.stars.material as THREE.Material).dispose(); this.stars = null; } this.caustic?.dispose(); this.caustic = null; this.flowTex?.dispose(); this.flowTex = null; this.bloom = null; this.composer?.renderTarget1.dispose(); this.composer?.renderTarget2.dispose(); this.composer?.dispose(); this.composer = null; this.gtao = null; v.hemi.color.set(0xffffff); v.hemi.groundColor.set(0x8d8a80);
-    v.sun.intensity = 1.4; v.hemi.intensity = 1.6; v.onBuilt = null; v.onTick = null; this.clearLights(); v.needsBuild = true;
+    v.sun.intensity = 1.4; v.hemi.intensity = 1.6; v.onBuilt = null; v.onTick = null; v.isAnimating = null; this.hasWater = false; this.clearLights(); v.needsBuild = true; v.requestRender(3);
   }
   private clearLights() { for (const l of this.lights) l.parent?.remove(l); this.lights = []; for (const d of this.decals) { d.parent?.remove(d); d.geometry.dispose(); (d.material as THREE.Material).dispose(); } this.decals = []; this.bulbs = []; }
   /** Scrolling caustic shimmer (procedural, tiles seamlessly) for pool floors. */
@@ -100,15 +100,15 @@ export class Presenter {
     const v = this.v; const box = new THREE.Box3().setFromObject(v.model); const c = box.getCenter(new THREE.Vector3()); const r = Math.max(8, box.getSize(new THREE.Vector3()).length() / 2);
     const cam = v.sun.shadow.camera; cam.left = cam.bottom = -r; cam.right = cam.top = r; cam.near = 0.5; cam.far = 4 * r + 40; cam.updateProjectionMatrix();
     this.ctr.copy(c); this.rad = r; v.sun.target.position.copy(c);
-    this.clearLights(); const pools: THREE.Vector3[] = []; const P = store.p; const inner = P.rooms.filter(r => !r.outdoor && r.pts.length >= 3).map(r => roomOutline(r));
+    this.clearLights(); this.hasWater = false; const pools: THREE.Vector3[] = []; const P = store.p; const inner = P.rooms.filter(r => !r.outdoor && r.pts.length >= 3).map(r => roomOutline(r));
     const indoor = (q: THREE.Vector3) => inner.some(pl => pointInPoly({ x: q.x, y: q.z }, pl));
     v.model.traverse((o: any) => {
       if (!o.isMesh) return; if (o.userData?.contact) { o.castShadow = false; o.receiveShadow = false; return; } o.castShadow = true; o.receiveShadow = true;
-      if (o.userData?.kind === 'room' && o.userData.floor) { if (o.userData.floor === 'pool') { o.material = this.waterMat(); o.castShadow = false; } else { const m = this.floorMat(o.userData.floor); if (m) { o.material = m; o.castShadow = false; } } }
-      if (o.material?.userData?.poolFloor) { o.material = new THREE.MeshStandardMaterial({ map: this.causticTex(), roughness: 0.55, emissive: new THREE.Color('#0b3550'), emissiveIntensity: 0 }); o.material.userData.causticFloor = true; o.castShadow = false; const bb = new THREE.Box3().setFromObject(o), sz = bb.getSize(new THREE.Vector3()), cc = bb.getCenter(new THREE.Vector3()); if (sz.x > 0.5 && sz.z > 0.5) { const dm = new THREE.MeshBasicMaterial({ map: this.depthGrad(), transparent: true, depthWrite: false, opacity: 0.75 }); const dc = new THREE.Mesh(new THREE.PlaneGeometry(sz.x, sz.z), dm); dc.rotation.x = -Math.PI / 2; dc.position.set(cc.x, bb.max.y + 0.006, cc.z); dc.userData.depth = true; dc.renderOrder = 1; v.scene.add(dc); this.decals.push(dc); } }
-      if (o.material?.userData?.flow) { o.material = this.flowMat(); o.castShadow = false; }
+      if (o.userData?.kind === 'room' && o.userData.floor) { if (o.userData.floor === 'pool') { o.material = this.waterMat(); o.castShadow = false; this.hasWater = true; } else { const m = this.floorMat(o.userData.floor); if (m) { o.material = m; o.castShadow = false; } } }
+      if (o.material?.userData?.poolFloor) { this.hasWater = true; o.material = new THREE.MeshStandardMaterial({ map: this.causticTex(), roughness: 0.55, emissive: new THREE.Color('#0b3550'), emissiveIntensity: 0 }); o.material.userData.causticFloor = true; o.castShadow = false; const bb = new THREE.Box3().setFromObject(o), sz = bb.getSize(new THREE.Vector3()), cc = bb.getCenter(new THREE.Vector3()); if (sz.x > 0.5 && sz.z > 0.5) { const dm = new THREE.MeshBasicMaterial({ map: this.depthGrad(), transparent: true, depthWrite: false, opacity: 0.75 }); const dc = new THREE.Mesh(new THREE.PlaneGeometry(sz.x, sz.z), dm); dc.rotation.x = -Math.PI / 2; dc.position.set(cc.x, bb.max.y + 0.006, cc.z); dc.userData.depth = true; dc.renderOrder = 1; v.scene.add(dc); this.decals.push(dc); } }
+      if (o.material?.userData?.flow) { o.material = this.flowMat(); o.castShadow = false; this.hasWater = true; }
       const m = o.material as any; if (m?.transparent && m.opacity < 0.95) { m.depthWrite = false; o.castShadow = false; }
-      if (m?.color && !m.map && m.transparent && m.opacity < 0.95 && m.opacity > 0.5 && m.color.b > 0.4 && m.color.b > m.color.r * 3 && !m.transmission && !(m.metalness > 0.5)) { const pc = new THREE.Box3().setFromObject(o).getCenter(new THREE.Vector3()); if (!indoor(pc)) { o.material = this.waterMat(); o.castShadow = false; pools.push(pc); } }
+      if (m?.color && !m.map && m.transparent && m.opacity < 0.95 && m.opacity > 0.5 && m.color.b > 0.4 && m.color.b > m.color.r * 3 && !m.transmission && !(m.metalness > 0.5)) { const pc = new THREE.Box3().setFromObject(o).getCenter(new THREE.Vector3()); if (!indoor(pc)) { o.material = this.waterMat(); o.castShadow = false; this.hasWater = true; pools.push(pc); } }
     });
     for (const p of pools.slice(0, 4)) { const l = new THREE.PointLight('#4fc3ff', 0, 6, 2); l.position.set(p.x, p.y - 0.35, p.z); l.userData.pool = true; v.scene.add(l); this.lights.push(l); }
     // warm glow from the house at night: a few lights inside, near the middle of each indoor area
@@ -144,7 +144,7 @@ export class Presenter {
     for (const b of this.bulbs) b.m.emissiveIntensity = b.k * (0.35 + 2.2 * night);
     if (this.bloom) { this.bloom.enabled = night > 0.35 && !dh; this.bloom.strength = 0.22 + 0.12 * deep; }
     if (deep > 0.5 && !v.dollhouse && this.sky) { v.scene.background = this.nightBg(); this.starField().visible = true; }
-    v.renderer.toneMappingExposure = (1.28 - 0.18 * gold * day + 0.1 * night) * ((store.p as any).style?.exposure || 1); v.hemi.color.set(moon > 0.5 ? '#8aa4d6' : dusk > 0.25 ? '#ffc494' : gold > 0.15 ? '#ffd8b0' : '#fff4e2'); v.hemi.groundColor.set(moon > 0.5 ? '#2a3448' : dusk > 0.25 ? '#6e5c52' : '#b8a58a');
+    v.renderer.toneMappingExposure = (1.28 - 0.18 * gold * day + 0.1 * night) * ((store.p as any).style?.exposure || 1); v.hemi.color.set(moon > 0.5 ? '#8aa4d6' : dusk > 0.25 ? '#ffc494' : gold > 0.15 ? '#ffd8b0' : '#fff4e2'); v.hemi.groundColor.set(moon > 0.5 ? '#2a3448' : dusk > 0.25 ? '#6e5c52' : '#b8a58a'); v.requestRender(3);
   }
   /** Evening sky: deep blue overhead fading to a warm glow at the horizon (instead of a dimmed noon sky). */
   private duskSky() {
@@ -152,7 +152,7 @@ export class Presenter {
     gr.addColorStop(0, '#182b5c'); gr.addColorStop(0.30, '#364d84'); gr.addColorStop(0.45, '#b87668'); gr.addColorStop(0.50, '#ffb46e'); gr.addColorStop(0.53, '#3a3440'); gr.addColorStop(1, '#141418'); g.fillStyle = gr; g.fillRect(0, 0, 4, 256);
     const t = new THREE.CanvasTexture(cv); t.mapping = THREE.EquirectangularReflectionMapping; t.colorSpace = THREE.SRGBColorSpace; this.dusk = t; return t;
   }
-  setMood(m: Mood) { this.mood = m; this.setTime(MOOD_T[m]); }
+  setMood(m: Mood) { this.mood = m; this.setTime(MOOD_T[m]); this.v.requestRender(3); }
   /** Night sky: deep navy with a faint horizon glow and a few stars (procedural). */
   private nightBg() { if (this.nightSky) return this.nightSky; const cv = document.createElement('canvas'); cv.width = 512; cv.height = 256; const g = cv.getContext('2d')!; const gr = g.createLinearGradient(0, 0, 0, 256); gr.addColorStop(0, '#03060f'); gr.addColorStop(0.4, '#0a1430'); gr.addColorStop(0.5, '#27304f'); gr.addColorStop(0.53, '#101218'); gr.addColorStop(1, '#08090c'); g.fillStyle = gr; g.fillRect(0, 0, 512, 256);
     const t = new THREE.CanvasTexture(cv); t.mapping = THREE.EquirectangularReflectionMapping; t.colorSpace = THREE.SRGBColorSpace; this.nightSky = t; return t; }

@@ -71,30 +71,79 @@ export function applyResize(id: string, W: number, L: number) { let ok = false; 
   const xs = r.pts.map(p => p.x), ys = r.pts.map(p => p.y); const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys); const dx = W - (x1 - x0), dy = L - (y1 - y0); const kx = W / Math.max(x1 - x0, 1e-3), ky = L / Math.max(y1 - y0, 1e-3);
   const map = (p: { x: number; y: number }) => ({ x: x0 + (p.x - x0) * kx, y: y0 + (p.y - y0) * ky }); const old = r.pts.map(p => ({ ...p })); const orig = new Map(P.walls.map(w => [w.id, { a: { ...w.a }, b: { ...w.b } }]));
   const touched = new Set<string>(); const T = (w: Wall) => Math.max(0.08, w.thickness) + 0.03;
-  const rect = r.pts.length === 4 && r.pts.every(p => (Math.abs(p.x - x0) < 0.03 || Math.abs(p.x - x1) < 0.03) && (Math.abs(p.y - y0) < 0.03 || Math.abs(p.y - y1) < 0.03));
-  if (rect) { const ov = (a: number, b: number, lo: number, hi: number) => Math.max(Math.min(a, b), lo) < Math.min(Math.max(a, b), hi) - 0.05; const sx: number[] = [], sy: number[] = []; const mx = new Set<string>(), my = new Set<string>();
-    for (const w of P.walls) { if (w.curve) continue; if (Math.abs(w.a.x - w.b.x) < 0.02 && Math.abs(w.a.x - x1) < T(w) && ov(w.a.y, w.b.y, y0, y1)) { sx.push(w.a.x); mx.add(w.id); } else if (Math.abs(w.a.y - w.b.y) < 0.02 && Math.abs(w.a.y - y1) < T(w) && ov(w.a.x, w.b.x, x0, x1)) { sy.push(w.a.y); my.add(w.id); } }
-    for (const w of P.walls) { const o = orig.get(w.id)!; if (mx.has(w.id)) { w.a.x += dx; w.b.x += dx; touched.add(w.id); } if (my.has(w.id)) { w.a.y += dy; w.b.y += dy; touched.add(w.id); }
-      for (const e of ['a', 'b'] as const) { const q = o[e]; if (!mx.has(w.id) && sx.some(X => Math.abs(q.x - X) < 0.03) && q.y > y0 - 1 && q.y < y1 + 1) { w[e].x = q.x + dx; touched.add(w.id); } if (!my.has(w.id) && sy.some(Y => Math.abs(q.y - Y) < 0.03) && q.x > x0 - 1 && q.x < x1 + 1) { w[e].y = q.y + dy; touched.add(w.id); } } } }
-  else for (const w of P.walls) for (const e of ['a', 'b'] as const) { const q = old.find(q => Math.hypot(q.x - w[e].x, q.y - w[e].y) < T(w)); if (q) { const m = map(q); w[e] = { x: m.x + (w[e].x - q.x), y: m.y + (w[e].y - q.y) }; touched.add(w.id); } }
-  r.pts = r.pts.map(map);
+  // Orthogonal rooms (rectangles, L-shapes, T-shapes, U-shapes): move boundary edges along X/Y keeping every corner 90° square
+  const ortho = r.pts.length >= 4 && r.pts.every((p, i) => { const q = r.pts[(i + 1) % r.pts.length]; return Math.abs(p.x - q.x) < 0.03 || Math.abs(p.y - q.y) < 0.03; });
+  if (ortho) {
+    const ov = (a: number, b: number, lo: number, hi: number) => Math.max(Math.min(a, b), lo) < Math.min(Math.max(a, b), hi) - 0.05;
+    const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+    const shiftX = (x: number) => Math.abs(x - x0) < 0.03 ? 0 : Math.abs(x - x1) < 0.03 ? dx : clamp(x, x0 + 0.3, x0 + Math.max(0.6, W - 0.3)) - x;
+    const shiftY = (y: number) => Math.abs(y - y0) < 0.03 ? 0 : Math.abs(y - y1) < 0.03 ? dy : clamp(y, y0 + 0.3, y0 + Math.max(0.6, L - 0.3)) - y;
+    const uniq = (arr: number[]) => { const u: number[] = []; for (const v of arr) if (!u.some(z => Math.abs(z - v) < 0.03)) u.push(v); return u; };
+    const ux = uniq(xs), uy = uniq(ys);
+    const sx: { x: number; d: number }[] = [], sy: { y: number; d: number }[] = [];
+    const mx = new Map<string, number>(), my = new Map<string, number>();
+    for (const w of P.walls) {
+      if (w.curve) continue;
+      if (Math.abs(w.a.x - w.b.x) < 0.02 && ov(w.a.y, w.b.y, y0, y1)) {
+        const hit = ux.find(X => Math.abs(w.a.x - X) < T(w)); const d = hit !== undefined ? shiftX(hit) : 0;
+        if (Math.abs(d) > 1e-4) { sx.push({ x: w.a.x, d }); mx.set(w.id, d); }
+      } else if (Math.abs(w.a.y - w.b.y) < 0.02 && ov(w.a.x, w.b.x, x0, x1)) {
+        const hit = uy.find(Y => Math.abs(w.a.y - Y) < T(w)); const d = hit !== undefined ? shiftY(hit) : 0;
+        if (Math.abs(d) > 1e-4) { sy.push({ y: w.a.y, d }); my.set(w.id, d); }
+      }
+    }
+    for (const w of P.walls) {
+      const o = orig.get(w.id)!;
+      if (mx.has(w.id)) { const d = mx.get(w.id)!; w.a.x += d; w.b.x += d; touched.add(w.id); }
+      if (my.has(w.id)) { const d = my.get(w.id)!; w.a.y += d; w.b.y += d; touched.add(w.id); }
+      for (const e of ['a', 'b'] as const) {
+        const q = o[e];
+        if (!mx.has(w.id)) { const hx = sx.find(S => Math.abs(q.x - S.x) < 0.03); if (hx && q.y > y0 - 1 && q.y < y1 + 1) { w[e].x = q.x + hx.d; touched.add(w.id); } }
+        if (!my.has(w.id)) { const hy = sy.find(S => Math.abs(q.y - S.y) < 0.03); if (hy && q.x > x0 - 1 && q.x < x1 + 1) { w[e].y = q.y + hy.d; touched.add(w.id); } }
+      }
+    }
+    r.pts = r.pts.map(p => ({ x: p.x + shiftX(p.x), y: p.y + shiftY(p.y) }));
+  } else {
+    for (const w of P.walls) for (const e of ['a', 'b'] as const) { const q = old.find(q => Math.hypot(q.x - w[e].x, q.y - w[e].y) < T(w)); if (q) { const m = map(q); w[e] = { x: m.x + (w[e].x - q.x), y: m.y + (w[e].y - q.y) }; touched.add(w.id); } }
+    r.pts = r.pts.map(map);
+  }
   // neighbours: only rooms that sit on a moved corner or on a wall that moved as a whole are re-traced, and only when the new outline is sane
   const movedPts: { x: number; y: number }[] = [], wholeSegs: { a: any; b: any }[] = []; for (const id of touched) { const o = orig.get(id)!, w = P.walls.find(x => x.id === id)!; const ca = Math.hypot(o.a.x - w.a.x, o.a.y - w.a.y) > 1e-4, cb = Math.hypot(o.b.x - w.b.x, o.b.y - w.b.y) > 1e-4; if (ca) movedPts.push(o.a); if (cb) movedPts.push(o.b); if (ca && cb) wholeSegs.push(o); }
   for (const r2 of P.rooms) { if (r2 === r || r2.pts.length < 3) continue; if (!r2.pts.some(q => movedPts.some(m => Math.hypot(q.x - m.x, q.y - m.y) < 0.35) || wholeSegs.some(o => projectOnSeg(q, o.a, o.b).d < 0.35))) continue; let c2 = polyCentroid(r2.pts); if (!pointInPoly(c2, r2.pts)) c2 = r2.pts[0]; const e2 = findEnclosure(P, c2); const a0 = polyArea(r2.pts); if (e2 && e2.length >= 3 && polyArea(e2) > 0.4 * a0 && polyArea(e2) < 2.5 * a0) r2.pts = e2; }
   ok = true; }); if (ok) toast(`Room is now ${fmtLen(W, { short: true })} × ${fmtLen(L, { short: true })}`); return ok; }
 
-// ---------- 🆚 Same-camera Option A / B ----------
-let optA: { img: string; pos: THREE.Vector3; tgt: THREE.Vector3; fov: number; total: number } | null = null;
+// ---------- 🆚 Same-camera Option A / B (persisted per project in sessionStorage) ----------
+type OptA = { pid: string; img: string; pos: THREE.Vector3; tgt: THREE.Vector3; fov: number; total: number };
+let optA: OptA | null = null;
+const optKey = (pid = store.p.id) => 'p3d:optA:' + (pid || 'default');
+function getOptA(): OptA | null {
+  const pid = store.p.id;
+  if (optA && optA.pid === pid) return optA;
+  optA = null;
+  try {
+    const raw = sessionStorage.getItem(optKey(pid)); if (!raw) return null;
+    const d = JSON.parse(raw); if (!d?.img || !Array.isArray(d.pos) || !Array.isArray(d.tgt)) return null;
+    optA = { pid, img: d.img, pos: new THREE.Vector3(d.pos[0], d.pos[1], d.pos[2]), tgt: new THREE.Vector3(d.tgt[0], d.tgt[1], d.tgt[2]), fov: Number(d.fov) || 55, total: Number(d.total) || 0 };
+  } catch { /* storage unavailable or corrupt */ }
+  return optA;
+}
+function saveOptA(o: OptA) {
+  optA = o;
+  try { sessionStorage.setItem(optKey(o.pid), JSON.stringify({ img: o.img, pos: [o.pos.x, o.pos.y, o.pos.z], tgt: [o.tgt.x, o.tgt.y, o.tgt.z], fov: o.fov, total: o.total })); } catch { /* quota full: keep in memory */ }
+}
+function clearOptA() { optA = null; try { sessionStorage.removeItem(optKey()); } catch { /* ignore */ } }
+/** Reset in-memory cache on project load/switch without deleting persisted sessionStorage entries. */
 export const resetOptionA = () => { optA = null; };
 export function compareAB(v: View3D, makePdf: (a: string, b: string, meta?: { totalA: number; totalB: number }) => void, onChange: () => void = () => {}) {
-  if (!optA) { optA = { img: v.screenshot('image/jpeg', 0.85), pos: v.camera.position.clone(), tgt: v.controls.target.clone(), fov: v.camera.fov, total: takeoff().total }; toast('📸 Option A saved. Change finishes / items / style, then tap 🆚 Compare again.', 4500); return 'saved'; }
-  v.camera.position.copy(optA.pos); v.controls.target.copy(optA.tgt); v.camera.fov = optA.fov; v.camera.updateProjectionMatrix(); v.controls.update(); const B = v.screenshot('image/jpeg', 0.85); const A = optA.img; const meta = { totalA: optA.total, totalB: takeoff().total };
+  const cur = getOptA();
+  if (!cur) { saveOptA({ pid: store.p.id, img: v.screenshot('image/jpeg', 0.82), pos: v.camera.position.clone(), tgt: v.controls.target.clone(), fov: v.camera.fov, total: takeoff().total }); toast('📸 Option A saved. Change finishes / items / style, then tap 🆚 Compare again.', 4500); return 'saved'; }
+  v.camera.position.copy(cur.pos); v.controls.target.copy(cur.tgt); v.camera.fov = cur.fov; v.camera.updateProjectionMatrix(); v.controls.update(); const B = v.screenshot('image/jpeg', 0.82); const A = cur.img; const meta = { totalA: cur.total, totalB: takeoff().total };
   document.getElementById('compare')?.remove(); const rng = h('input', { type: 'range', min: '0', max: '100', value: '50', 'aria-label': 'Before / after' }) as HTMLInputElement;
   const bImg = h('img', { src: B, alt: 'Option B' }); const aWrap = h('div', { class: 'cmpA' }, h('img', { src: A, alt: 'Option A' })); const lbl = h('div', { class: 'cmpL' }, h('span', {}, 'A'), h('span', {}, 'B'));
-  const box = h('div', { id: 'compare' }, h('div', { class: 'cmpview' }, bImg, aWrap, h('div', { class: 'cmpbar' }), lbl), h('div', { class: 'cmpctl' }, rng, h('button', { class: 'chip', onclick: () => makePdf(A, B, meta) }, '📄 PDF page'), h('button', { class: 'chip', onclick: () => { optA = null; box.remove(); onChange(); toast('Tap 🆚 Compare to save a new Option A'); } }, '↺ New A'), h('button', { class: 'btn', 'aria-label': 'Close compare', onclick: () => { optA = null; box.remove(); onChange(); } }, '✕')));
+  const box = h('div', { id: 'compare' }, h('div', { class: 'cmpview' }, bImg, aWrap, h('div', { class: 'cmpbar' }), lbl), h('div', { class: 'cmpctl' }, rng, h('button', { class: 'chip', onclick: () => makePdf(A, B, meta) }, '📄 PDF page'), h('button', { class: 'chip', onclick: () => { clearOptA(); box.remove(); onChange(); toast('Tap 🆚 Compare to save a new Option A'); } }, '↺ New A'), h('button', { class: 'btn', 'aria-label': 'Close compare', onclick: () => { clearOptA(); box.remove(); onChange(); } }, '✕')));
   const set = () => { box.style.setProperty('--cut', rng.value + '%'); }; rng.addEventListener('input', set); set(); document.querySelector('#stage')!.append(box); return 'shown';
 }
-export const hasOptionA = () => !!optA;
+export const hasOptionA = () => !!getOptA();
 export async function comparePDF(A: string, B: string, name: string, meta?: { totalA?: number; totalB?: number; client?: string }) { const { jsPDF } = await import('jspdf'); const doc: any = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'letter' }); const PW = doc.internal.pageSize.getWidth(), PH = doc.internal.pageSize.getHeight();
   const fmtA = A.startsWith('data:image/jpeg') ? 'JPEG' : 'PNG', fmtB = B.startsWith('data:image/jpeg') ? 'JPEG' : 'PNG';
   doc.setFont('helvetica', 'bold'); doc.setFontSize(16); doc.text(`${name || 'Project'} — Option A vs Option B`, 36, 36);

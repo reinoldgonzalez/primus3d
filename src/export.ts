@@ -32,6 +32,27 @@ export async function exportPNG(underlay: Underlay | null, withBackground: boole
   return new Promise<Blob>(r => canvas.toBlob(b => r(b!), 'image/png'));
 }
 
+export function proposalMeta(P: { id: string }, now = new Date()) {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const ymd = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}`;
+  let h = 2166136261; const s = String(P.id || 'p3d');
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  const code = (h >>> 0).toString(36).toUpperCase().slice(0, 4).padStart(4, '0');
+  const exp = new Date(now.getTime() + 30 * 86400_000);
+  return { number: `P3D-${ymd}-${code}`, date: now.toLocaleDateString(), validThrough: exp.toLocaleDateString() };
+}
+export function qrDataURL(text: string): string | null {
+  if (!text || text.length > 2000) return null;
+  try {
+    const qr = qrcode(0, 'L'); qr.addData(text); qr.make();
+    const n = qr.getModuleCount(), cell = 4, m = 2, sz = (n + m * 2) * cell;
+    const cv = document.createElement('canvas'); cv.width = cv.height = sz;
+    const c = cv.getContext('2d')!; c.fillStyle = '#ffffff'; c.fillRect(0, 0, sz, sz);
+    c.fillStyle = '#111111';
+    for (let r = 0; r < n; r++) for (let col = 0; col < n; col++) if (qr.isDark(r, col)) c.fillRect((col + m) * cell, (r + m) * cell, cell, cell);
+    return cv.toDataURL('image/png');
+  } catch { return null; }
+}
 export async function exportPDF(underlay: Underlay | null, withBackground: boolean, shot3d?: string) {
   const { jsPDF } = await import('jspdf');
   const P = store.p; const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'letter' });
@@ -39,12 +60,28 @@ export async function exportPDF(underlay: Underlay | null, withBackground: boole
   const { canvas } = renderPlanCanvas(3000, 2000, { withBackground, underlay });
   // title block
   { const B = getBiz(); doc.setFillColor(31, 41, 51); doc.rect(0, 0, PW, 6, 'F'); doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(232, 89, 12); if (B.logo) { try { { const ip = doc.getImageProperties(B.logo); const hh = 30, ww = Math.min(110, hh * ip.width / ip.height); doc.addImage(B.logo, 'JPEG', 36, 12, ww, ww * ip.height / ip.width, undefined, 'FAST'); } } catch { /* bad logo */ } } doc.text((B.name || 'Primus').toUpperCase(), PW - 36, 34, { align: 'right' }); doc.setTextColor(120); doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.text([B.tagline, B.phone, B.email].filter(Boolean).join('  ·  '), PW - 36, 46, { align: 'right' }); doc.setTextColor(0); }
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(18); doc.text(P.name || 'Floor plan', 36, 40);
-  doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(90);
-  doc.text([P.client && `Client: ${P.client}`, P.address && `Address: ${P.address}`, `Date: ${new Date().toLocaleDateString()}`].filter(Boolean).join('     '), 36, 58);
+  const meta = proposalMeta(P);
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(18); doc.text(P.name || 'Floor plan', 36, 36);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); doc.setTextColor(80);
+  doc.text(`Proposal # ${meta.number}   ·   Date: ${meta.date}   ·   Valid for 30 days (through ${meta.validThrough})`, 36, 51);
+  const clientLine = [P.client && `Client: ${P.client}`, P.address && `Address: ${P.address}`].filter(Boolean).join('   ·   ');
+  if (clientLine) doc.text(clientLine, 36, 63);
   doc.setTextColor(0);
-  const imgW = PW - 72, imgH = imgW * 2000 / 3000; const h = Math.min(imgH, PH - 120); const w = h * 3000 / 2000;
-  doc.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', 36 + (imgW - w) / 2, 70, w, h);
+  const topY = clientLine ? 72 : 62;
+  const imgW = PW - 72, imgH = imgW * 2000 / 3000; const h = Math.min(imgH, PH - topY - 40); const w = h * 3000 / 2000;
+  doc.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', 36 + (imgW - w) / 2, topY, w, h);
+  try {
+    let url = await shareUrl(P);
+    if (url.length > 2000) { const slim = { ...P, background: undefined, scan: undefined, photos: [] }; url = await shareUrl(slim as any); }
+    const qr = qrDataURL(url);
+    if (qr) {
+      const qs = 62, qx = PW - 36 - qs - 8, qy = PH - 36 - qs - 20;
+      doc.setFillColor(255, 255, 255); doc.setDrawColor(210); doc.setLineWidth(0.6); doc.roundedRect(qx - 5, qy - 5, qs + 10, qs + 20, 4, 4, 'FD');
+      doc.addImage(qr, 'PNG', qx, qy, qs, qs);
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(7); doc.setTextColor(55); doc.text('Scan to view in 3D', qx + qs / 2, qy + qs + 10, { align: 'center' });
+      doc.setFont('helvetica', 'normal'); doc.setTextColor(0);
+    }
+  } catch { /* offline / oversized share URL: omit QR cleanly */ }
   doc.setFontSize(8); doc.setTextColor(120);
   doc.text('Prepared with Primus 3D. Dimensions are wall centerline lengths. Verify all measurements on site before ordering materials or building.', 36, PH - 24);
   // page 2: schedule
@@ -61,7 +98,7 @@ export async function exportPDF(underlay: Underlay | null, withBackground: boole
   y += 26; doc.text(`Walls: ${P.walls.length}  ·  total length ${fmtLen(wallTotal, { short: true })}  ·  units ${getUnits()}`, 36, y);
   if (P.notes) { y += 26; doc.setFont('helvetica', 'bold'); doc.text('Notes', 36, y); doc.setFont('helvetica', 'normal'); doc.text(doc.splitTextToSize(P.notes, PW - 72), 36, y + 16); }
   // estimate + good/better/best + approval
-  { const T = takeoff(); const priced = T.lines.filter(l => l.price > 0); doc.addPage(); const B = getBiz(); doc.setFont('helvetica', 'bold'); doc.setFontSize(16); doc.text('Estimate & options', 36, 40); doc.setFontSize(9); doc.setFont('helvetica', 'normal'); doc.text(`${B.name}${B.phone ? '  ·  ' + B.phone : ''}${B.email ? '  ·  ' + B.email : ''}`, PW - 36, 40, { align: 'right' });
+  { const T = takeoff(); const priced = T.lines.filter(l => l.price > 0); doc.addPage(); const B = getBiz(); doc.setFont('helvetica', 'bold'); doc.setFontSize(16); doc.text('Estimate & options', 36, 40); doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(100); doc.text(`Proposal # ${meta.number}  ·  Valid through ${meta.validThrough}`, 36, 52); doc.setTextColor(0); doc.setFontSize(9); doc.setFont('helvetica', 'normal'); doc.text(`${B.name}${B.phone ? '  ·  ' + B.phone : ''}${B.email ? '  ·  ' + B.email : ''}`, PW - 36, 40, { align: 'right' });
     let y = 66; doc.setFont('helvetica', 'bold'); doc.text('Item', 36, y); doc.text('Quantity', 360, y); doc.text('Amount', PW - 36, y, { align: 'right' }); doc.setFont('helvetica', 'normal');
     const showLines = priced.length ? priced : T.lines; const rnd2 = (n: number) => Math.round(n * 100) / 100; const dispTotal = priced.length ? showLines.reduce((s, l) => s + rnd2(l.total), 0) : T.total;
     for (const l of showLines) { y += 14; if (y > PH - 160) { doc.addPage(); y = 50; } doc.text(l.label, 36, y); doc.text(`${l.qty} ${l.unit}${l.waste ? ` (+${l.waste}% waste)` : ''}`, 360, y); doc.text(l.price ? money2(rnd2(l.total)) : '—', PW - 36, y, { align: 'right' }); }
@@ -98,7 +135,8 @@ import { setbacks, edgeName, lotArea, setbackIssues } from './site';
 const pdfSafe = (t: any): any => Array.isArray(t) ? t.map(pdfSafe) : typeof t !== 'string' ? t : t.replace(/→/g, '->').replace(/✓/g, 'OK').replace(/[⚠️]/g, '!').replace(/×/g, 'x').replace(/[≥]/g, '>=').replace(/[≤]/g, '<=').replace(/[^\x00-\xff–—‘’“”•…]/g, '');
 import { netOf } from './layers';
 import { takeoff, options, optionPrice, money, money2 } from './takeoff';
-import { getBiz } from './share';
+import qrcode from 'qrcode-generator';
+import { getBiz, shareUrl } from './share';
 import { addContractPages } from './contract';
 import { addFinishAndElevations } from './pro';
 const FTm = 0.3048;

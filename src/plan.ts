@@ -674,17 +674,33 @@ export function drawPlan(c: CanvasRenderingContext2D, P0: Project, v: ViewXf, W:
     for (const q of [m.a, m.b]) { c.fillStyle = c.strokeStyle as string; c.beginPath(); c.arc(q.x, q.z, 4 * px, 0, 7); c.fill(); }
   }
   c.restore();
-  // ---- screen-space labels ----
+  // ---- screen-space labels (with bounding-box de-overlap in print/sketch sheets) ----
+  const placed: { x0: number; y0: number; x1: number; y1: number }[] = [];
+  const putLabel = (x: number, y: number, text: string, col = '#222', size = 12, rot = 0, bg = 'rgba(255,255,255,0.88)', nudge = false): boolean => {
+    if (!o.print) { label(c, x, y, text, col, size, rot, bg); return true; }
+    c.save(); c.font = `600 ${size}px system-ui, -apple-system, Segoe UI, Roboto, sans-serif`; const tw = c.measureText(text).width + 8; c.restore();
+    const th = size + 6, ca = Math.abs(Math.cos(rot)), sa = Math.abs(Math.sin(rot));
+    const hw = (tw * ca + th * sa) / 2 + 2, hh = (tw * sa + th * ca) / 2 + 2;
+    const hit = (cx: number, cy: number) => placed.some(b => cx - hw < b.x1 && cx + hw > b.x0 && cy - hh < b.y1 && cy + hh > b.y0);
+    let cy = y;
+    if (hit(x, cy)) {
+      if (nudge && !hit(x, y - 16)) cy = y - 16;
+      else if (nudge && !hit(x, y + 16)) cy = y + 16;
+      else return false;
+    }
+    placed.push({ x0: x - hw, y0: cy - hh, x1: x + hw, y1: cy + hh });
+    label(c, x, cy, text, col, size, rot, bg);
+    return true;
+  };
   for (const r of P.rooms) {
     if (r.pts.length < 3) continue; const ol = roomOutline(r); const ctr = toS(polyCentroid(ol));
-    label(c, ctr.x, ctr.y - 8, r.name, '#222', o.print ? 14 : 13, 0, '');
-    const nr = r.outdoor ? NET.get(r.id) : undefined; label(c, ctr.x, ctr.y + 9, fmtArea(nr ? nr.area : polyArea(ol)) + (nr?.cut ? ' net' : ''), '#555', 11, 0, '');
+    putLabel(ctr.x, ctr.y - 8, r.name, '#222', o.print ? 14 : 13, 0, '', true);
+    const nr = r.outdoor ? NET.get(r.id) : undefined; putLabel(ctr.x, ctr.y + 9, fmtArea(nr ? nr.area : polyArea(ol)) + (nr?.cut ? ' net' : ''), '#555', 11, 0, '', true);
   }
-  const anyCut = [...NET.values()].some(n => n.cut); if (anyCut) for (const ob of P.objects) { const nt = NET.get(ob.id); if (!nt || nt.area < 1e-3 || Math.min(ob.w, ob.d) * v.scale < 40) continue; const ce = nt.cut ? netCenter(nt) : { x: ob.x, y: ob.y }; if (!ce) continue; const q = toS(ce); label(c, q.x, q.y + 14, fmtArea(nt.area) + (nt.cut ? ' net' : ''), '#222', 11, 0, ''); }
   let gcx = 0, gcy = 0; for (const w of P.walls) { gcx += w.a.x + w.b.x; gcy += w.a.y + w.b.y; } gcx /= (2 * P.walls.length || 1); gcy /= (2 * P.walls.length || 1);
   if (o.dims) for (const w of P.walls) {
     const L = wallLen(w); if (L * v.scale < 45) continue; const d = wallDir(w); const n = { x: -d.y, y: d.x };
-    if (wallArc(w)) { const m = wallMid(w); const sg = Math.sign(w.curve || 1); const off = w.thickness / 2 + 14 / v.scale; const s2 = toS({ x: m.x - d.y * sg * off, y: m.y + d.x * sg * off }); let ang = Math.atan2(d.y, d.x); if (ang > Math.PI / 2) ang -= Math.PI; if (ang < -Math.PI / 2) ang += Math.PI; label(c, s2.x, s2.y, '⌒ ' + fmtLen(wallTrueLen(w), { short: v.scale < 25 }), '#212529', 11, ang); continue; }
+    if (wallArc(w)) { const m = wallMid(w); const sg = Math.sign(w.curve || 1); const off = w.thickness / 2 + 14 / v.scale; const s2 = toS({ x: m.x - d.y * sg * off, y: m.y + d.x * sg * off }); let ang = Math.atan2(d.y, d.x); if (ang > Math.PI / 2) ang -= Math.PI; if (ang < -Math.PI / 2) ang += Math.PI; putLabel(s2.x, s2.y, '⌒ ' + fmtLen(wallTrueLen(w), { short: v.scale < 25 }), '#212529', 11, ang); continue; }
     if (((w.a.x + w.b.x) / 2 - gcx) * n.x + ((w.a.y + w.b.y) / 2 - gcy) * n.y < 0) { n.x = -n.x; n.y = -n.y; }
     const off = w.thickness / 2 + 14 / v.scale; const m = { x: (w.a.x + w.b.x) / 2 + n.x * off, y: (w.a.y + w.b.y) / 2 + n.y * off };
     const s = toS(m); let ang = Math.atan2(d.y, d.x); if (ang > Math.PI / 2) ang -= Math.PI; if (ang < -Math.PI / 2) ang += Math.PI;
@@ -692,19 +708,20 @@ export function drawPlan(c: CanvasRenderingContext2D, P0: Project, v: ViewXf, W:
     const a = toS({ x: w.a.x + n.x * off, y: w.a.y + n.y * off }), b = toS({ x: w.b.x + n.x * off, y: w.b.y + n.y * off });
     c.save(); c.strokeStyle = '#868e96'; c.lineWidth = 1; c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y);
     for (const q of [a, b]) { c.moveTo(q.x - n.x * 5 + d.x * 4, q.y - n.y * 5 + d.y * 4); c.lineTo(q.x + n.x * 5 - d.x * 4, q.y + n.y * 5 - d.y * 4); } c.stroke(); c.restore();
-    label(c, s.x, s.y, fmtLen(L, { short: v.scale < 25 }), '#212529', 11, ang);
+    putLabel(s.x, s.y, fmtLen(L, { short: v.scale < 25 }), '#212529', 11, ang);
   }
-  // inside dimensions along each straight room edge (what the customer measures with a tape)
+  if (o.chain && (P0 as any).chainDims !== false) drawChainDims(c, P, toS, v.scale, (cc, x, y, t, col, sz, rot, bg) => { putLabel(x, y, t, col, sz, rot, bg); }, !!o.print);
+  for (const m of P.measures) { const s = toS({ x: (m.a.x + m.b.x) / 2, y: (m.a.z + m.b.z) / 2 }); const L = Math.hypot(m.b.x - m.a.x, m.b.y - m.a.y, m.b.z - m.a.z); putLabel(s.x, s.y - 12, fmtLen(L), '#7048e8', 11); }
+  // lower-priority labels (culled in dense print sheets if they collide with room/wall dims)
   if (o.dims) for (const r of P.rooms) {
     if (r.smooth || r.pts.length < 3) continue; if (!(o.sel?.kind === 'room' && o.sel.id === r.id) && !(o.print && P.rooms.length <= 3) && P.rooms.length > 1) continue; const ctr = polyCentroid(r.pts);
     for (let i = 0; i < r.pts.length; i++) { const a = r.pts[i], b = r.pts[(i + 1) % r.pts.length]; const L = dist(a, b); if (L * v.scale < 60) continue;
       const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; const dx = (b.x - a.x) / L, dy = (b.y - a.y) / L; let nx = -dy, ny = dx; if ((ctr.x - m.x) * nx + (ctr.y - m.y) * ny < 0) { nx = -nx; ny = -ny; }
       const s = toS({ x: m.x + nx * 16 / v.scale, y: m.y + ny * 16 / v.scale }); let ang = Math.atan2(dy, dx); if (ang > Math.PI / 2) ang -= Math.PI; if (ang < -Math.PI / 2) ang += Math.PI;
-      label(c, s.x, s.y, fmtLen(L, { short: v.scale < 25 }), r.outdoor ? '#2b8a3e' : '#1864ab', 10, ang, 'rgba(255,255,255,0.6)'); }
+      putLabel(s.x, s.y, fmtLen(L, { short: v.scale < 25 }), r.outdoor ? '#2b8a3e' : '#1864ab', 10, ang, 'rgba(255,255,255,0.6)'); }
   }
-  for (const ob of P.objects) { if (Math.min(ob.w, ob.d) * v.scale < 40) continue; const big = ob.kind === 'cage' || ob.kind === 'pergola'; const off = big ? ob.d / 2 - 0.6 : 0; const nt2 = NET.get(ob.id); if (nt2 && nt2.cut && nt2.area < 1e-3) continue; const ce2 = nt2?.cut && nt2.cuttable ? netCenter(nt2) : null; const s = ce2 ? toS(ce2) : toS({ x: ob.x + Math.sin(ob.rot) * off, y: ob.y - Math.cos(ob.rot) * off }); label(c, s.x, s.y, ob.name, '#333', 10, 0, big ? 'rgba(255,255,255,0.7)' : ''); }
-  if (o.chain && (P0 as any).chainDims !== false) drawChainDims(c, P, toS, v.scale, label, !!o.print);
-  for (const m of P.measures) { const s = toS({ x: (m.a.x + m.b.x) / 2, y: (m.a.z + m.b.z) / 2 }); const L = Math.hypot(m.b.x - m.a.x, m.b.y - m.a.y, m.b.z - m.a.z); label(c, s.x, s.y - 12, fmtLen(L), '#7048e8', 11); }
+  const anyCut = [...NET.values()].some(n => n.cut); if (anyCut) for (const ob of P.objects) { const nt = NET.get(ob.id); if (!nt || nt.area < 1e-3 || Math.min(ob.w, ob.d) * v.scale < 40) continue; const ce = nt.cut ? netCenter(nt) : { x: ob.x, y: ob.y }; if (!ce) continue; const q = toS(ce); putLabel(q.x, q.y + 14, fmtArea(nt.area) + (nt.cut ? ' net' : ''), '#222', 11, 0, ''); }
+  for (const ob of P.objects) { if (Math.min(ob.w, ob.d) * v.scale < 40) continue; const big = ob.kind === 'cage' || ob.kind === 'pergola'; const off = big ? ob.d / 2 - 0.6 : 0; const nt2 = NET.get(ob.id); if (nt2 && nt2.cut && nt2.area < 1e-3) continue; const ce2 = nt2?.cut && nt2.cuttable ? netCenter(nt2) : null; const s = ce2 ? toS(ce2) : toS({ x: ob.x + Math.sin(ob.rot) * off, y: ob.y - Math.cos(ob.rot) * off }); putLabel(s.x, s.y, ob.name, '#333', 10, 0, big ? 'rgba(255,255,255,0.7)' : ''); }
 }
 
 /** Where a wall's length label sits (world), or null when it's too short to show one. */
