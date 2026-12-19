@@ -369,7 +369,7 @@ body:has(#toast.show) #hint { opacity: 0 !important; pointer-events: none; }
 
 @media (max-width: 760px) {
   #paintbar { top: auto !important; bottom: 6px !important; left: 6px !important; right: 6px !important; transform: none !important; max-width: none !important; max-height: 158px !important; padding: 7px 8px !important; border-radius: 14px !important; background: rgba(255,255,255,0.94) !important; backdrop-filter: blur(8px); }
-  #paintbar .phead { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-right: 42px; }
+  #paintbar .phead { flex-wrap: nowrap; justify-content: flex-start !important; overflow-x: auto; scrollbar-width: none; padding-right: 42px; }
   #paintbar .phead::-webkit-scrollbar { display: none; }
   #paintbar .phead > * { flex: 0 0 auto; }
   #paintbar .phead .pt { display: none; }
@@ -400,7 +400,7 @@ body:has(#toast.show) #hint { opacity: 0 !important; pointer-events: none; }
 #numpad .np-k.act { background: #fff5f5; color: #c92a2a; font-size: 14px; }
 #numpad .np-k.ok { background: var(--acc, #e8590c); color: #fff; border-color: var(--acc, #e8590c); }
 
-body.driveway #top, body.driveway #dock, body.driveway #totals, body.driveway #ctxbar, body.driveway #presbar, body.driveway #hint, body.driveway #paintbar { display: none !important; }
+body.driveway #top, body.driveway #views, body.driveway #dock, body.driveway #totals, body.driveway #ctxbar, body.driveway #presbar, body.driveway #hint, body.driveway #paintbar, body.driveway #updbar { display: none !important; }
 body.driveway #stage { inset: 0 !important; height: 100dvh !important; }
 #driveway { position: fixed; inset: 0; pointer-events: none; z-index: 90; display: flex; flex-direction: column; justify-content: space-between; padding: max(10px, env(safe-area-inset-top)) 12px max(14px, env(safe-area-inset-bottom)); }
 #driveway .dw-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

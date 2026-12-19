@@ -1645,12 +1645,13 @@ function showUpdateBanner(reg?: ServiceWorkerRegistration) {
   document.body.append(bar);
 }
 if ('serviceWorker' in navigator) {
+  const hadCtrl = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.getRegistration().then(reg => {
-    if (!reg) return;
+    if (!reg || !hadCtrl) return;
     if (reg.waiting) showUpdateBanner(reg);
     reg.addEventListener('updatefound', () => {
       const nw = reg.installing; if (!nw) return;
-      nw.addEventListener('statechange', () => { if (nw.state === 'installed' && navigator.serviceWorker.controller) showUpdateBanner(reg); });
+      nw.addEventListener('statechange', () => { if (nw.state === 'installed' && hadCtrl) showUpdateBanner(reg); });
     });
   }).catch(() => {});
   navigator.serviceWorker.addEventListener('controllerchange', () => showUpdateBanner());
