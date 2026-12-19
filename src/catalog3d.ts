@@ -172,8 +172,14 @@ const S2: Record<string, BX> = {
   glulam: (w, d, h, m) => { const out: THREE.Object3D[] = [bx(w, h, d, m)]; for (let k = 1; k < 8; k++) out.push(bx(w, i(0.1), d + i(0.05), mat('#a87a48'), 0, h * k / 8)); return out; },
   steelBeam: (w, d, h, m) => [bx(w, i(0.5), d, m), bx(w, i(0.5), d, m, 0, h - i(0.5)), bx(w, h, i(0.3), m)],
   pool: (w, d, h, m, _c, x) => { const ol = poolOutline(x.shape || 'rect', w, d); const cop = offsetOutline(ol, i(12)); const wm = mat(x.water || '#58b7e6', 0.08, 0, 0.88);
-    const tileBand = offsetOutline(ol, i(1.2));
-    const out: THREE.Object3D[] = [shapeMesh(cop, [ol], i(2.6), mat('#f2ede4', 0.88)), shapeMesh(tileBand, [ol], i(1.9), mat('#1b587a', 0.25), i(0.45)), shapeMesh(ol, [], 0, wm, i(1.2)), (() => { const fl = shapeMesh(ol, [], 0, mat('#69bad8', 0.55), i(0.35)); ((fl as THREE.Mesh).material as THREE.Material).userData.poolFloor = true; return fl; })()];
+    const copTop = offsetOutline(ol, i(11.2)); const copIn = offsetOutline(ol, i(0.6)); const tileBand = offsetOutline(ol, i(1.5));
+    const out: THREE.Object3D[] = [
+      shapeMesh(cop, [ol], i(2.2), mat('#ebe4d8', 0.88)),
+      shapeMesh(copTop, [copIn], i(1.1), mat('#f6f2ea', 0.80), i(2.2)),
+      shapeMesh(tileBand, [ol], i(2.1), mat('#1d6ca3', 0.22), i(0.55)),
+      shapeMesh(ol, [], 0, wm, i(1.35)),
+      (() => { const fl = shapeMesh(ol, [], 0, mat('#69bad8', 0.55), i(0.35)); ((fl as THREE.Mesh).material as THREE.Material).userData.poolFloor = true; return fl; })()
+    ];
     if (x.deck > 0.05) out.push(shapeMesh(offsetOutline(cop, x.deck), [cop], i(1.5), mat(x.deckColor || '#d8c4a2', 0.95)));
     if (x.spa) { const r = Math.min(w, d) * 0.22; const sp = S.spa(r * 2, r * 2, i(14), m, ''); sp.forEach(o => { o.position.z += -d / 2 - r * 0.6; out.push(o); }); } return out; },
   spaSq: (w, d, h, m, _c, x) => [bx(w, h, d, mat('#e8e0d0', 0.9)), bx(w - i(12), i(0.5), d - i(12), mat(x.water || '#58b7e6', 0.08, 0, 0.88), 0, h)],

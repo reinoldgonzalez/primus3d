@@ -44,7 +44,7 @@ const ease = (t: number) => { t = Math.max(0, Math.min(1, t)); return t * t * (3
 export function revealPose(v: any, t: number) {
   const wt = ease(t / 0.62), ft = ease((t - 0.5) / 0.45);
   v.model.children.forEach((o: any) => { if (o.userData?.wallGroup) { o.scale.y = Math.max(0.001, wt); o.visible = wt > 0.002; } else if (o.userData?.objHolder) { o.scale.y = Math.max(0.001, ft); o.visible = ft > 0.002; } });
-  const { c, s: s0 } = frame(v); const s = s0 * fitK(v); const top = new THREE.Vector3(c.x + 0.01, c.y + s * 1.12, c.z + 0.01), iso = new THREE.Vector3(c.x + s * 0.50, c.y + s * 0.44, c.z + s * 0.58); const k = ease(t / 0.9);
+  const { c, s: s0 } = frame(v); const s = s0 * fitK(v); const top = new THREE.Vector3(c.x + 0.01, c.y + s * 1.12, c.z + 0.01), iso = new THREE.Vector3(c.x + s * 0.50, c.y + s * 0.56, c.z + s * 0.56); const k = ease(t / 0.9);
   v.camera.position.lerpVectors(top, iso, k); v.controls.target.copy(c); v.camera.lookAt(c);
 }
 /** Narrow (portrait phone) screens see less side to side: back the camera off so the whole house fits. */

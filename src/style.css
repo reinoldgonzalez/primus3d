@@ -299,15 +299,15 @@ body:has(#viewerbar) #presbar .pacts, body:has(#viewerbar) #presbar .tiers { dis
   #sketchbar [aria-label="Done sketching"] { order: -1; position: sticky; left: 0; z-index: 1; background: #fff; }
   #sketchbar .pchips, #mockbar .pchips, #mockbar .sws { flex-wrap: nowrap; gap: 3px; }
   #sketchbar .pt, #mockbar .pt { display: none; }
-  #sketchbar .chip, #mockbar .chip, #sketchbar .btn, #mockbar .btn { min-height: 38px; height: 38px; padding: 0 10px; font-size: 13px; border-radius: 18px; white-space: nowrap; }
+  #sketchbar .chip, #mockbar .chip, #sketchbar .btn, #mockbar .btn { min-height: 34px; height: 34px; padding: 0 9px; font-size: 12.5px; border-radius: 16px; white-space: nowrap; }
   #mockbar .swb { width: 26px; height: 26px; min-width: 26px; }
   #sketchchip { bottom: 2px; left: 4px; right: 4px; transform: none; justify-content: flex-end; gap: 4px; padding: 1px 4px 1px 10px; font-size: 12px; max-width: none; }
-  #sketchchip .chip { min-height: 38px; height: 38px; padding: 0 12px; font-size: 13px; }
+  #sketchchip .chip { min-height: 34px; height: 34px; padding: 0 11px; font-size: 12.5px; }
   #stage:has(#sketchbar) #hint, #stage:has(#mockbar) #hint { display: none !important; }
   #toast.sketchy { display: none; } /* phone: the thin strip is self-explanatory; no floating sign */
   #toast.unused { bottom: auto; top: calc(var(--stageTop, 120px) + 44px); padding: 5px 10px; font-size: 12px; border-radius: 10px; }
 }
-@media (max-width: 760px) and (max-height: 800px) { #sketchbar .chip, #mockbar .chip, #sketchbar .btn, #mockbar .btn { min-height: 34px; height: 34px; } #sketchchip { bottom: 0; padding: 1px 4px 1px 8px; } #sketchchip .chip { min-height: 30px; height: 30px; } }
+@media (max-width: 760px) and (max-height: 800px) { #sketchbar .chip, #mockbar .chip, #sketchbar .btn, #mockbar .btn { min-height: 32px; height: 32px; } #sketchchip { bottom: 0; padding: 1px 4px 1px 8px; } #sketchchip .chip { min-height: 30px; height: 30px; } }
 
 /* 📐 elevation sheet */
 #elev { position: absolute; inset: 0; z-index: 40; background: #fff; display: flex; flex-direction: column; }
@@ -342,3 +342,74 @@ body:has(#viewerbar) #presbar .pacts, body:has(#viewerbar) #presbar .tiers { dis
   #ctxbar .cname { display: none; }
   #ctxbar .cbtn { flex: 0 0 auto; }
 }
+
+/* === Wave 3: Slim collapsible #presbar, compact bottom #paintbar tray, 360px fixes, Numpad, Driveway Present, Update Banner === */
+#presbar { bottom: 6px !important; padding: 5px 8px !important; border-radius: 16px !important; background: rgba(255,255,255,0.88) !important; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); gap: 4px !important; max-width: calc(100% - 16px) !important; }
+#presbar .prow { gap: 4px !important; flex-wrap: nowrap !important; overflow-x: auto; scrollbar-width: none; align-items: center; }
+#presbar .prow::-webkit-scrollbar { display: none; }
+#presbar .prow > * { flex: 0 0 auto; }
+#presbar .prow input[type="range"] { width: 110px; min-width: 72px; flex: 1 1 90px; }
+#presbar .chip { min-height: 32px !important; padding: 3px 9px !important; font-size: 12.5px !important; }
+#presbar .btn { min-height: 32px !important; min-width: 32px; padding: 3px 8px !important; font-size: 13px; }
+#presbar .ptime { font-size: 11.5px; font-weight: 600; color: #495057; white-space: nowrap; min-width: 54px; text-align: center; }
+#presbar .prow2 { display: none !important; }
+#presbar.open .prow2 { display: flex !important; padding-top: 4px; border-top: 1px solid #e9ecef; }
+#presbar.collapsed { left: auto !important; right: 10px !important; transform: none !important; padding: 3px 6px !important; width: auto !important; }
+#presbar.collapsed .prow > *:not(.pcol), #presbar.collapsed .prow2 { display: none !important; }
+#presbar.collapsed .pcol { font-weight: 700; color: var(--acc); white-space: nowrap; padding: 4px 10px !important; }
+
+#paintbar { display: flex; flex-direction: column; gap: 6px; }
+#paintbar .phead { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+#paintbar .phead .pclose { margin-left: auto; flex-shrink: 0; }
+#paintbar .prail { display: flex; align-items: center; gap: 6px; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; padding-bottom: 2px; }
+#paintbar .prail::-webkit-scrollbar { display: none; }
+#paintbar .prail .sws { flex-wrap: nowrap; flex: 0 0 auto; }
+
+body:has(#toast.show) #hint { opacity: 0 !important; pointer-events: none; }
+
+@media (max-width: 760px) {
+  #paintbar { top: auto !important; bottom: 6px !important; left: 6px !important; right: 6px !important; transform: none !important; max-width: none !important; max-height: 158px !important; padding: 7px 8px !important; border-radius: 14px !important; background: rgba(255,255,255,0.94) !important; backdrop-filter: blur(8px); }
+  #paintbar .phead { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-right: 42px; }
+  #paintbar .phead::-webkit-scrollbar { display: none; }
+  #paintbar .phead > * { flex: 0 0 auto; }
+  #paintbar .phead .pt { display: none; }
+  #paintbar .phead .pclose { position: absolute; top: 6px; right: 6px; z-index: 3; min-height: 34px; height: 34px; padding: 0 10px; background: #fff; box-shadow: -6px 0 8px #fff; }
+  #paintbar .chip { min-height: 34px; padding: 0 9px; font-size: 12.5px; }
+  #paintbar .swb { width: 32px; height: 32px; min-width: 32px; }
+  #draftbar { gap: 3px; padding: 4px 5px; }
+  #draftbar .btn.sq { min-width: 28px; width: 28px; min-height: 36px; height: 36px; flex-shrink: 0; padding: 0; font-size: 13px; }
+  #draftbar .btn.pri, #draftbar .btn:not(.sq) { min-height: 36px; height: 36px; padding: 0 7px; font-size: 13px; flex-shrink: 0; }
+  #draftbar .inp { min-width: 102px; min-height: 36px; height: 36px; font-size: 14px; padding: 4px 6px; }
+  #presbar .psun, #presbar .ptime { display: none; }
+}
+@media (max-width: 420px) {
+  #ctxbar { gap: 3px !important; }
+  #ctxbar .cbtn { min-width: 43px !important; }
+  #ctxbar.more-r { mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 22px), transparent 100%); -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 22px), transparent 100%); }
+}
+
+#numpad { position: fixed; left: 8px; right: 8px; bottom: 8px; z-index: 120; max-width: 420px; margin: 0 auto; background: #fffffffa; border: 1px solid #dee2e6; border-radius: 16px; box-shadow: 0 10px 30px #0003; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+#numpad .np-head { display: flex; align-items: center; gap: 8px; }
+#numpad .np-title { font-size: 12px; font-weight: 700; color: #6c757d; }
+#numpad .np-disp { flex: 1; text-align: right; font-size: 20px; font-weight: 700; background: #f8f9fa; border: 1px solid #dee2e6; border-radius: 10px; padding: 6px 10px; min-height: 38px; color: #111; }
+#numpad .np-disp.empty { color: #adb5bd; }
+#numpad .np-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+#numpad .np-k { min-height: 46px; border: 1px solid #dee2e6; background: #fff; border-radius: 12px; font-size: 18px; font-weight: 700; color: #212529; cursor: pointer; }
+#numpad .np-k:active { background: #e9ecef; }
+#numpad .np-k.unit { background: #f1f5f9; color: #1864ab; }
+#numpad .np-k.act { background: #fff5f5; color: #c92a2a; font-size: 14px; }
+#numpad .np-k.ok { background: var(--acc, #e8590c); color: #fff; border-color: var(--acc, #e8590c); }
+
+body.driveway #top, body.driveway #dock, body.driveway #totals, body.driveway #ctxbar, body.driveway #presbar, body.driveway #hint, body.driveway #paintbar { display: none !important; }
+body.driveway #stage { inset: 0 !important; height: 100dvh !important; }
+#driveway { position: fixed; inset: 0; pointer-events: none; z-index: 90; display: flex; flex-direction: column; justify-content: space-between; padding: max(10px, env(safe-area-inset-top)) 12px max(14px, env(safe-area-inset-bottom)); }
+#driveway .dw-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#driveway .dw-name { pointer-events: auto; background: rgba(17,24,39,0.72); color: #fff; padding: 7px 13px; border-radius: 999px; font-weight: 700; font-size: 14px; backdrop-filter: blur(8px); max-width: 45vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#driveway .dw-acts { display: flex; gap: 6px; pointer-events: auto; }
+#driveway .dw-top { min-height: 40px; padding: 0 13px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.22); background: rgba(17,24,39,0.78); color: #fff; font-weight: 600; font-size: 13px; backdrop-filter: blur(8px); cursor: pointer; }
+#driveway .dw-top.primary { background: var(--acc, #e8590c); border-color: var(--acc, #e8590c); }
+#driveway .dw-foot { display: flex; justify-content: center; gap: 8px; pointer-events: auto; flex-wrap: wrap; }
+#driveway .dw-pill { min-height: 48px; padding: 0 16px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.3); background: rgba(255,255,255,0.92); color: #111; font-weight: 700; font-size: 14px; box-shadow: 0 4px 16px #0003; cursor: pointer; backdrop-filter: blur(10px); }
+
+#updbar { position: fixed; left: 12px; bottom: 72px; z-index: 130; display: flex; align-items: center; gap: 8px; background: #1f2933; color: #fff; padding: 8px 12px; border-radius: 14px; box-shadow: 0 6px 20px #0004; font-size: 13px; font-weight: 600; }
+#updbar .btn { min-height: 34px; padding: 0 12px; }

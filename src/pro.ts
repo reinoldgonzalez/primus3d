@@ -9,7 +9,7 @@ import { takeoff, money2 } from './takeoff';
 import { h, toast, modal } from './ui';
 import { fmtLen, fmtArea, parseLen, getUnits } from './units';
 import { elevData, drawElevation, insideSide, elevWalls } from './elevation';
-import { PATTERNS } from './patterns';
+import { PATTERNS, patternTex } from './patterns';
 import * as SK from './sketch';
 import type { View3D } from './view3d';
 
@@ -152,7 +152,7 @@ export async function comparePDF(A: string, B: string, name: string, meta?: { to
   doc.addImage(A, fmtA, ox, 64, w, hh); doc.addImage(B, fmtB, ox + w + 18, 64, w, hh);
   const tA = meta?.totalA ?? 0, tB = meta?.totalB ?? 0, hasPrice = tA > 0 || tB > 0;
   doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.text(hasPrice ? `Option A — ${money2(tA)}` : 'Option A', ox, 82 + hh); doc.text(hasPrice ? `Option B — ${money2(tB)}` : 'Option B', ox + w + 18, 82 + hh);
-  if (hasPrice) { const d = tB - tA; doc.setFontSize(10.5); doc.setTextColor(40); doc.text(`Difference (B vs A): ${d >= 0 ? '+' : '-'}${money2(Math.abs(d))}`, ox, 99 + hh); doc.setTextColor(0); }
+  if (hasPrice) { const rnd2 = (n: number) => Math.round(n * 100) / 100; const d = rnd2(rnd2(tB) - rnd2(tA)); doc.setFontSize(10.5); doc.setTextColor(40); doc.text(`Difference (B vs A): ${d >= 0 ? '+' : '-'}${money2(Math.abs(d))}`, ox, 99 + hh); doc.setTextColor(0); }
   doc.setFontSize(8); doc.setFont('helvetica', 'normal'); doc.text('Same camera, same lighting. Prepared with Primus 3D.', 36, PH - 24); return doc.output('blob'); }
 
 // ---------- CSV / GLB / OBJ ----------
@@ -179,9 +179,17 @@ export async function export3D(v: View3D, kind: 'glb' | 'obj'): Promise<Blob> {
 export function addFinishAndElevations(doc: any, P: Project, maxElev = 4) {
   const PW = doc.internal.pageSize.getWidth(), PH = doc.internal.pageSize.getHeight(); doc.addPage(); doc.setTextColor(0); doc.setFont('helvetica', 'bold'); doc.setFontSize(16); doc.text('Finish schedule', 36, 40);
   doc.setFontSize(10); let y = 66; doc.text('Room', 36, y); doc.text('Floor', 220, y); doc.text('Area', 420, y); doc.setFont('helvetica', 'normal');
-  const NET = netOf(P); for (const r of P.rooms) { y += 15; if (y > PH - 50) { doc.addPage(); y = 40; } const A = (r.outdoor ? NET.get(r.id)?.area : undefined) ?? polyArea(roomOutline(r)); doc.text(r.name, 36, y); doc.text(PATTERNS[r.floor]?.label || FLOORS[r.floor]?.label || r.floor, 220, y); doc.text(fmtArea(A), 420, y); }
+  const drawSwatch = (x: number, yy: number, patKey?: string, hex?: string) => {
+    const sz = 10; doc.setDrawColor(160); doc.setLineWidth(0.4);
+    if (patKey && PATTERNS[patKey]) {
+      try { const t = patternTex(patKey); const cv = document.createElement('canvas'); cv.width = cv.height = 36; cv.getContext('2d')!.drawImage(t!.image as HTMLCanvasElement, 0, 0, 256, 256, 0, 0, 36, 36); doc.addImage(cv.toDataURL('image/jpeg', 0.85), 'JPEG', x, yy - 8.5, sz, sz); doc.rect(x, yy - 8.5, sz, sz, 'S'); return; } catch { /* fallback to solid fill */ }
+    }
+    const c = (hex && /^#[0-9a-f]{6}$/i.test(hex)) ? hex : (PATTERNS[patKey || '']?.color || FLOORS[patKey || '']?.color || '#f4f1ea');
+    const n = parseInt(c.slice(1), 16); doc.setFillColor((n >> 16) & 255, (n >> 8) & 255, n & 255); doc.rect(x, yy - 8.5, sz, sz, 'FD');
+  };
+  const NET = netOf(P); for (const r of P.rooms) { y += 16; if (y > PH - 50) { doc.addPage(); y = 40; } const A = (r.outdoor ? NET.get(r.id)?.area : undefined) ?? polyArea(roomOutline(r)); doc.text(r.name, 36, y); drawSwatch(220, y, r.floor, FLOORS[r.floor]?.color); doc.text(PATTERNS[r.floor]?.label || FLOORS[r.floor]?.label || r.floor, 235, y); doc.text(fmtArea(A), 420, y); }
   y += 26; doc.setFont('helvetica', 'bold'); doc.text('Wall', 36, y); doc.text('Inside face', 160, y); doc.text('Outside face', 360, y); doc.text('Length', 560, y); doc.setFont('helvetica', 'normal');
-  const plain: number[] = []; P.walls.forEach((w, i) => { const fi = faceLabel(w, 'in'), fo = faceLabel(w, 'out'); if (fi === 'Paint (default)' && fo === 'Paint (default)') { plain.push(i + 1); return; } y += 14; if (y > PH - 50) { doc.addPage(); y = 40; } doc.text('Wall ' + (i + 1), 36, y); doc.text(fi, 160, y); doc.text(fo, 360, y); doc.text(fmtLen(wallLen(w), { short: true }), 560, y); });
+  const plain: number[] = []; P.walls.forEach((w, i) => { const fi = faceLabel(w, 'in'), fo = faceLabel(w, 'out'); if (fi === 'Paint (default)' && fo === 'Paint (default)') { plain.push(i + 1); return; } y += 16; if (y > PH - 50) { doc.addPage(); y = 40; } doc.text('Wall ' + (i + 1), 36, y); drawSwatch(160, y, w.insideFinish, w.insideColor || w.color); doc.text(fi, 175, y); drawSwatch(360, y, w.outsideFinish, w.outsideColor || w.color); doc.text(fo, 375, y); doc.text(fmtLen(wallLen(w), { short: true }), 560, y); });
   if (plain.length) { y += 14; if (y > PH - 50) { doc.addPage(); y = 40; } doc.setTextColor(110); doc.text(`${plain.length === P.walls.length ? 'All' : 'Other'} walls (${plain.length}): paint, default color both faces`, 36, y); doc.setTextColor(0); }
   for (const { w, s } of elevWalls(P).slice(0, maxElev)) { doc.addPage(); titleBlock(doc, 'Wall elevation'); const cv = document.createElement('canvas'); cv.width = 2200; cv.height = 1400; const c = cv.getContext('2d')!; c.scale(2, 2); drawElevation(c, elevData(P, w, s), 1100, 700, 0, 0, 'Elevation — ' + wallName(P, P.walls.indexOf(w))); const k = Math.min((PW - 72) / 1100, (PH - 72) / 700); doc.addImage(cv.toDataURL('image/jpeg', 0.9), 'JPEG', 36, 36, 1100 * k, 700 * k); }
 }

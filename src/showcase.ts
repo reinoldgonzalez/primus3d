@@ -78,19 +78,51 @@ export async function viewsMenu(ctx: Ctx) {
 }
 // ---------- paint roller ----------
 const WALL_SW = ['#fbfaf7', '#f6f2ea', '#ece6dc', '#e3dcd2', '#d9d4c7', '#cfe3dc', '#c9d6e3', '#b9c4b0', '#8a8f94', '#3a3a3c'];
+let matchMode: 'off' | 'pick' | 'apply' = 'off';
+let matchedWall: { color?: string; insideColor?: string; outsideColor?: string; insideFinish?: string; outsideFinish?: string } | null = null;
+let matchedFloor: string | null = null;
+export function resetPaintMatch() { matchMode = 'off'; matchedWall = null; matchedFloor = null; }
+export function handlePaintTap(ctx: Ctx, kind: string, id: string) {
+  if (store.readOnly) return;
+  const P = store.p;
+  if (matchMode === 'pick') {
+    if (kind === 'wall') {
+      const w = P.walls.find(x => x.id === id); if (!w) return;
+      matchedWall = { color: w.color, insideColor: w.insideColor, outsideColor: w.outsideColor, insideFinish: w.insideFinish, outsideFinish: w.outsideFinish };
+      matchedFloor = null; matchMode = 'apply'; toast('💧 Wall finish copied — tap any wall to apply', 3000);
+    } else {
+      const r = P.rooms.find(x => x.id === id); if (!r) return;
+      matchedFloor = r.floor; matchedWall = null; matchMode = 'apply'; toast(`💧 ${FLOORS[r.floor]?.label || r.floor} copied — tap any floor to apply`, 3000);
+    }
+    paintBar(ctx, kind, id); return;
+  }
+  if (matchMode === 'apply') {
+    if (kind === 'wall' && matchedWall) {
+      store.mutate(p => { const w = p.walls.find(x => x.id === id); if (!w) return; w.color = matchedWall!.color || w.color; if (matchedWall!.insideColor) w.insideColor = matchedWall!.insideColor; else delete w.insideColor; if (matchedWall!.outsideColor) w.outsideColor = matchedWall!.outsideColor; else delete w.outsideColor; if (matchedWall!.insideFinish) w.insideFinish = matchedWall!.insideFinish; else delete w.insideFinish; if (matchedWall!.outsideFinish) w.outsideFinish = matchedWall!.outsideFinish; else delete w.outsideFinish; });
+      toast('💧 Applied wall finish', 2000); return;
+    }
+    if (kind !== 'wall' && matchedFloor) {
+      store.mutate(p => { const r = p.rooms.find(x => x.id === id); if (r) r.floor = matchedFloor!; });
+      toast(`💧 Applied ${FLOORS[matchedFloor]?.label || matchedFloor}`, 2000); return;
+    }
+  }
+  paintBar(ctx, kind, id);
+}
 export function paintBar(ctx: Ctx, kind: string, id: string) {
   document.getElementById('paintbar')?.remove(); if (store.readOnly) return; const P = store.p;
-  const bar = h('div', { id: 'paintbar' }); const close = h('button', { class: 'btn', 'aria-label': 'Close', onclick: () => bar.remove() }, '✕');
+  const bar = h('div', { id: 'paintbar' });
+  const close = h('button', { class: 'btn pclose', 'aria-label': 'Close', onclick: () => { resetPaintMatch(); bar.remove(); } }, '✕');
+  const matchBtn = h('button', { class: 'chip pmatch' + (matchMode !== 'off' ? ' on' : ''), 'aria-label': 'Match finish eyedropper', title: 'Copy finish from one surface to another', onclick: () => { if (matchMode !== 'off') { resetPaintMatch(); matchBtn.classList.remove('on'); toast('Match off', 1500); } else { matchMode = 'pick'; matchBtn.classList.add('on'); toast('💧 Tap any wall or floor to copy its finish', 3000); } } }, matchMode === 'apply' ? '💧 Apply' : '💧 Match');
   if (kind === 'wall') { let all = false; const sc = h('div', { class: 'pchips' }, chip('This wall', true, () => { all = false; sc.querySelectorAll('.chip').forEach((c, i) => c.classList.toggle('on', i === 0)); }), chip('All walls', false, () => { all = true; sc.querySelectorAll('.chip').forEach((c, i) => c.classList.toggle('on', i === 1)); }));
-    let side: 'both' | 'in' | 'out' = 'both'; const sd = h('div', { class: 'pchips', 'aria-label': 'Wall side' }, ...([['both', 'Both sides'], ['in', 'Inside'], ['out', 'Outside']] as const).map(([k, l], i) => chip(l, i === 0, () => { side = k; sd.querySelectorAll('.chip').forEach((c, j) => c.classList.toggle('on', j === i)); })));
+    let side: 'both' | 'in' | 'out' = 'both'; const sd = h('div', { class: 'pchips', 'aria-label': 'Wall side' }, ...([['both', 'Both'], ['in', 'Inside'], ['out', 'Outside']] as const).map(([k, l], i) => chip(l, i === 0, () => { side = k; sd.querySelectorAll('.chip').forEach((c, j) => c.classList.toggle('on', j === i)); })));
     const fin = (w: any, key: string | undefined) => { if (side !== 'out') w.insideFinish = key; if (side !== 'in') w.outsideFinish = key; if (!w.insideFinish) delete w.insideFinish; if (!w.outsideFinish) delete w.outsideFinish; };
     const set = (col: string) => store.mutate(p => { for (const w of p.walls) if (all || w.id === id) { if (side === 'both') { w.color = col; delete w.insideColor; delete w.outsideColor; fin(w, undefined); } else if (side === 'in') { w.insideColor = col; delete w.insideFinish; } else { w.outsideColor = col; delete w.outsideFinish; } } });
     const setPat = (key: string) => store.mutate(p => { for (const w of p.walls) if (all || w.id === id) fin(w, key); });
     const pats = h('div', { class: 'sws pats' }, ...wallPatterns().map(([k, pt]) => h('button', { class: 'swb pat', style: `background:${pt.color};background-image:url(${patternThumb(k)});background-size:cover`, title: pt.label, 'aria-label': 'Finish ' + pt.label, onclick: () => setPat(k) })));
-    const cols = [...WALL_SW, ...(PAINTS || []).slice(0, 0).map((p: any) => p.color)]; const custom = h('input', { type: 'color', 'aria-label': 'Custom color', value: P.walls.find(w => w.id === id)?.color || '#f4f1ea' }) as HTMLInputElement; custom.addEventListener('change', () => set(custom.value)); // one undo step per pick, not one per drag
-    bar.append(h('span', { class: 'pt' }, '🖌️ Wall'), sc, sd, h('div', { class: 'sws' }, ...cols.map(c => h('button', { class: 'swb', style: `background:${c}`, 'aria-label': 'Paint ' + c, onclick: () => set(c) })), custom), pats, close);
+    const cols = [...WALL_SW, ...(PAINTS || []).slice(0, 0).map((p: any) => p.color)]; const custom = h('input', { type: 'color', 'aria-label': 'Custom color', value: P.walls.find(w => w.id === id)?.color || '#f4f1ea' }) as HTMLInputElement; custom.addEventListener('change', () => set(custom.value));
+    bar.append(h('div', { class: 'phead' }, h('span', { class: 'pt' }, '🖌️ Wall'), sc, sd, matchBtn, close), h('div', { class: 'prail' }, h('div', { class: 'sws' }, ...cols.map(c => h('button', { class: 'swb', style: `background:${c}`, 'aria-label': 'Paint ' + c, onclick: () => set(c) })), custom), pats));
   } else { const r = P.rooms.find(q => q.id === id); if (!r) return; const keys = Object.keys(FLOORS).filter(k => r.outdoor ? !['carpet', 'lvp', 'wood', 'darkwood', 'marble', 'graytile', 'herringbone', 'plankoak'].includes(k) : ['tile', 'wood', 'lvp', 'darkwood', 'marble', 'graytile', 'carpet', 'concrete', 'herringbone', 'plankoak', 'tilestraight', 'tileoffset', 'diagonal', 'travpav'].includes(k));
-    bar.append(h('span', { class: 'pt' }, '🧱 ' + r.name), h('div', { class: 'sws' }, ...keys.map(k => h('button', { class: 'swb' + (r.floor === k ? ' on' : '') + (PATTERNS[k] ? ' pat' : ''), style: `background:${FLOORS[k].color}` + (PATTERNS[k] ? `;background-image:url(${patternThumb(k)});background-size:cover` : ''), title: FLOORS[k].label, 'aria-label': 'Floor ' + FLOORS[k].label, onclick: () => { store.mutate(p => { const x = p.rooms.find(q => q.id === id); if (x) x.floor = k; }); toast(FLOORS[k].label + ' · takeoff updated'); } }))), close); }
+    bar.append(h('div', { class: 'phead' }, h('span', { class: 'pt' }, '🧱 ' + r.name), matchBtn, close), h('div', { class: 'prail' }, h('div', { class: 'sws' }, ...keys.map(k => h('button', { class: 'swb' + (r.floor === k ? ' on' : '') + (PATTERNS[k] ? ' pat' : ''), style: `background:${FLOORS[k].color}` + (PATTERNS[k] ? `;background-image:url(${patternThumb(k)});background-size:cover` : ''), title: FLOORS[k].label, 'aria-label': 'Floor ' + FLOORS[k].label, onclick: () => { store.mutate(p => { const x = p.rooms.find(q => q.id === id); if (x) x.floor = k; }); toast(FLOORS[k].label + ' · takeoff updated'); } }))))); }
   document.querySelector('#stage')!.append(bar);
 }
 // ---------- walk: minimap, room chips, interior tour ----------

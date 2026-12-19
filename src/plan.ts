@@ -483,7 +483,7 @@ export class PlanView {
     c.restore();
     if (this.hover && this.tool === 'select' && !this.drag) this.drawHover(c);
     // scale bar
-    drawScaleBar(c, this.v, this.w, this.h);
+    drawScaleBar(c, this.v, this.w, document.getElementById('sketchchip') ? this.h - 44 : this.h);
     if (store.p.walls.length) drawNorth(c, this.w, (store.p as any).northDeg || 0, this.w < 760 ? 70 : 54);
   }
   private drawHover(c: CanvasRenderingContext2D) {

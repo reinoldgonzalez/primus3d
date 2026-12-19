@@ -105,7 +105,7 @@ export async function exportPDF(underlay: Underlay | null, withBackground: boole
     y += 20; doc.setFont('helvetica', 'bold'); doc.text('Estimated total', 36, y); doc.text(dispTotal ? money2(dispTotal) : 'Price on request', PW - 36, y, { align: 'right' });
     if (dispTotal && T.laborTotal) { y += 13; doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.text(`Materials ${money2(rnd2(T.matTotal))}  ·  Labor ${money2(rnd2(T.laborTotal))}`, PW - 36, y, { align: 'right' }); doc.setFontSize(9); }
     y += 30; doc.setFontSize(12); doc.text('Choose your option', 36, y); doc.setFontSize(10);
-    for (const o of options(P)) { y += 22; doc.rect(36, y - 9, 10, 10); doc.setFont('helvetica', 'bold'); doc.text(`${o.name} — ${T.total ? money2(optionPrice(o, T.total)) : 'price on request'}`, 54, y); doc.setFont('helvetica', 'normal'); doc.text(o.desc || '', 260, y); }
+    for (const o of options(P)) { y += 22; doc.rect(36, y - 9, 10, 10); doc.setFont('helvetica', 'bold'); doc.text(`${o.name} — ${dispTotal ? money2(rnd2(optionPrice(o, dispTotal))) : 'price on request'}`, 54, y); doc.setFont('helvetica', 'normal'); doc.text(o.desc || '', 260, y); }
     y += 40; doc.line(36, y, 300, y); doc.line(340, y, 520, y); doc.setFontSize(8); doc.text('Customer approval (signature)', 36, y + 11); doc.text('Date', 340, y + 11);
     doc.text('Prices valid 30 days. Final price confirmed after site verification. No payment is collected by this document.', 36, PH - 24);
     addContractPages(doc, { total: dispTotal, money: money2, biz: B, P }); }
@@ -137,7 +137,7 @@ import { netOf } from './layers';
 import { takeoff, options, optionPrice, money, money2 } from './takeoff';
 import qrcode from 'qrcode-generator';
 import { getBiz, shareUrl } from './share';
-import { addContractPages } from './contract';
+import { addContractPages, getContract, milestoneAmounts } from './contract';
 import { addFinishAndElevations } from './pro';
 const FTm = 0.3048;
 type Box = { x0: number; y0: number; x1: number; y1: number };
@@ -214,5 +214,117 @@ export async function exportPermitPDF() {
     // small key plan
     const pts = [...pool.flatMap(o => objCorners(o)), ...barrier.flatMap(o => objCorners(o))]; P.walls.forEach(w => { if (pts.length && Math.min(...pts.map(q => Math.hypot(q.x - w.a.x, q.y - w.a.y))) < 12) pts.push(w.a, w.b); }); const s = scaledCanvas(boxOf(pts, 4), 7, 4.6, 120); const ky = Math.max(y + 20, PH - 30 - 4.6 * 72); doc.addImage(s.cv.toDataURL('image/jpeg', 0.9), 'JPEG', x, ky, 7 * 72, 4.6 * 72); doc.setFontSize(8); doc.text(`Key plan, 1" = ${s.ftPerIn}'-0"`, x, PH - 24);
   }
+  return doc.output('blob');
+}
+
+/** Price-hidden Supplier / Crew Material Order PDF — ZERO dollar prices, labor, or markup. */
+export async function exportMaterialOrderPDF(): Promise<Blob> {
+  const { jsPDF } = await import('jspdf');
+  const P = store.p; const B = getBiz(); const doc: any = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'letter' });
+  const PW = doc.internal.pageSize.getWidth(), PH = doc.internal.pageSize.getHeight();
+  const M2_SF = 10.7639, M_FT = 3.28084;
+  doc.setFillColor(31, 41, 51); doc.rect(0, 0, PW, 6, 'F');
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(17); doc.setTextColor(0); doc.text('Material Order / Supply Takeoff', 36, 38);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); doc.setTextColor(90);
+  doc.text([P.name || 'Project', P.address ? `Job site: ${P.address}` : '', `Date: ${new Date().toLocaleDateString()}`].filter(Boolean).join('   ·   '), 36, 54);
+  doc.text([B.name, B.phone].filter(Boolean).join(' · '), PW - 36, 38, { align: 'right' });
+  doc.setTextColor(0);
+  let y = 78;
+  const head = (t: string) => { if (y > PH - 90) { doc.addPage(); y = 44; } doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.text(t, 36, y); y += 5; doc.setDrawColor(180); doc.setLineWidth(0.6); doc.line(36, y, PW - 36, y); y += 14; doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); };
+  const row = (item: string, net: string, order: string) => { if (y > PH - 50) { doc.addPage(); y = 44; } doc.text(item, 36, y); doc.text(net, 310, y, { align: 'right' }); doc.setFont('helvetica', 'bold'); doc.text(order, PW - 36, y, { align: 'right' }); doc.setFont('helvetica', 'normal'); y += 15; };
+
+  head('1. Surfaces & Supply-House Order Quantities (+10% waste)');
+  const NET = netOf(P); let paverSf = 0, tileSf = 0, woodSf = 0, mulchSf = 0;
+  for (const r of P.rooms) {
+    const aM2 = (r.outdoor ? NET.get(r.id)?.area : undefined) ?? polyArea(roomOutline(r));
+    const sf = Math.round(aM2 * M2_SF);
+    const fl = String(r.floor || '');
+    if (/paver|trav|stamped/.test(fl)) { paverSf += sf; row(`${r.name} (${fl})`, `${sf} sq ft net`, `${Math.max(1, Math.ceil(sf * 1.1 / 100))} pallets (@100 sf)`); }
+    else if (/tile|marble|graytile|diagonal/.test(fl)) { tileSf += sf; row(`${r.name} (${fl})`, `${sf} sq ft net`, `${Math.max(1, Math.ceil(sf * 1.1 / 15))} boxes (@15 sf)`); }
+    else if (/wood|lvp|plank|herring/.test(fl)) { woodSf += sf; row(`${r.name} (${fl})`, `${sf} sq ft net`, `${Math.max(1, Math.ceil(sf * 1.1 / 20))} cartons (@20 sf)`); }
+    else if (/mulch|rock|soil/.test(fl)) { mulchSf += sf; row(`${r.name} (${fl})`, `${sf} sq ft net`, `${Math.max(1, Math.ceil(sf * 0.25 / 27))} cu yd (3" deep)`); }
+    else row(`${r.name} (${fl || 'floor'})`, `${sf} sq ft net`, `${Math.ceil(sf * 1.1)} sq ft w/ waste`);
+  }
+  if (paverSf > 0) {
+    row('Compacted paver base (4" depth)', `${paverSf} sq ft`, `${Math.max(1, Math.ceil(paverSf * 0.018))} tons`);
+    row('Bedding sand (1" depth)', `${paverSf} sq ft`, `${Math.max(1, Math.ceil(paverSf * 0.0045))} tons`);
+    row('Polymeric joint sand', `${paverSf} sq ft`, `${Math.max(1, Math.ceil(paverSf / 75))} bags (50 lb)`);
+    row('Paver sealer (2 coats)', `${paverSf} sq ft`, `${Math.max(1, Math.ceil(paverSf / 125))} gal`);
+  }
+  void tileSf; void woodSf; void mulchSf;
+
+  head('2. Walls, Paint & Openings');
+  const wallLf = Math.round(P.walls.reduce((a, w) => a + wallTrueLen(w), 0) * M_FT);
+  const wallSf = Math.round(P.walls.reduce((a, w) => a + wallTrueLen(w) * w.height * 2, 0) * M2_SF);
+  row(`Walls (${P.walls.length} segments)`, `${wallLf} LF · ${wallSf} sq ft faces`, `${Math.max(1, Math.ceil(wallSf / 350 * 2))} gal paint (2 coats)`);
+  const ops: Record<string, number> = {};
+  for (const o of P.openings) { const k = `${o.kind} ${fmtLen(o.width, { short: true })} x ${fmtLen(o.height, { short: true })}`; ops[k] = (ops[k] || 0) + 1; }
+  for (const [k, n] of Object.entries(ops)) row(k, `${n} ea`, `Order ${n}`);
+
+  if (P.objects.length) {
+    head('3. Fixtures & Site Items (Quantities Only)');
+    const cnt: Record<string, number> = {};
+    for (const o of P.objects) cnt[o.name] = (cnt[o.name] || 0) + 1;
+    for (const [k, n] of Object.entries(cnt)) row(k, `${n} ea`, `Qty ${n}`);
+  }
+  doc.setFontSize(8); doc.setTextColor(120);
+  doc.text('Supplier & Crew Material Order — NO PRICING INCLUDED. Verify quantities & site conditions before ordering.', 36, PH - 26);
+  return doc.output('blob');
+}
+
+/** 1-Tap Deposit Invoice PDF pre-filled with Milestone #1 amount, Proposal #, customer & contractor payment info. */
+export async function exportDepositInvoicePDF(contractTotal?: number): Promise<Blob> {
+  const { jsPDF } = await import('jspdf');
+  const P = store.p; const B = getBiz(); const meta = proposalMeta(P);
+  const c = getContract(P);
+  const T = takeoff();
+  const rnd2 = (n: number) => Math.round(n * 100) / 100;
+  const priced = T.lines.filter(l => l.price > 0);
+  const dispTotal = contractTotal ?? (priced.length ? priced.reduce((s, l) => s + rnd2(l.total), 0) : rnd2(T.total));
+  const amts = milestoneAmounts(dispTotal, c.schedule);
+  const m1 = c.schedule[0] || { name: 'Deposit at signing', pct: 10 };
+  const depAmt = amts[0] ?? rnd2(dispTotal * (+m1.pct || 10) / 100);
+
+  const doc: any = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'letter' });
+  const PW = doc.internal.pageSize.getWidth(), PH = doc.internal.pageSize.getHeight();
+  doc.setFillColor(31, 41, 51); doc.rect(0, 0, PW, 8, 'F');
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(20); doc.setTextColor(0); doc.text('DEPOSIT INVOICE', 36, 46);
+  doc.setFontSize(11); doc.setTextColor(232, 89, 12); doc.text((B.name || 'Primus Construction').toUpperCase(), PW - 36, 40, { align: 'right' });
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(95);
+  doc.text([B.tagline, B.phone, B.email, B.license ? `Lic. ${B.license}` : ''].filter(Boolean).join(' · '), PW - 36, 54, { align: 'right' });
+
+  doc.setTextColor(0); doc.setFontSize(10);
+  let y = 84;
+  doc.setFont('helvetica', 'bold'); doc.text(`Invoice for Proposal # ${meta.number}`, 36, y);
+  doc.setFont('helvetica', 'normal'); doc.text(`Invoice Date: ${meta.date}   ·   Due: Upon signing`, PW - 36, y, { align: 'right' }); y += 22;
+  doc.setFillColor(248, 249, 250); doc.setDrawColor(220); doc.roundedRect(36, y, PW - 72, 62, 5, 5, 'FD');
+  doc.setFont('helvetica', 'bold'); doc.text('Bill To:', 48, y + 18); doc.setFont('helvetica', 'normal');
+  doc.text(P.client || 'Homeowner', 48, y + 34);
+  doc.text([P.name, P.address].filter(Boolean).join(' · ') || 'Job address on file', 48, y + 49);
+  y += 88;
+
+  // Line table
+  doc.setFillColor(31, 41, 51); doc.rect(36, y, PW - 72, 22, 'F');
+  doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(9.5);
+  doc.text('Description', 46, y + 15); doc.text('Contract Total', 380, y + 15, { align: 'right' }); doc.text('Deposit Due', PW - 46, y + 15, { align: 'right' });
+  y += 38; doc.setTextColor(0); doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
+  doc.text(`Milestone #1: ${m1.name} (${m1.pct}%)`, 46, y);
+  doc.text(dispTotal ? money2(dispTotal) : 'Per contract', 380, y, { align: 'right' });
+  doc.setFont('helvetica', 'bold'); doc.text(depAmt ? money2(depAmt) : 'Per contract', PW - 46, y, { align: 'right' });
+  y += 14; doc.setDrawColor(210); doc.line(36, y, PW - 36, y); y += 24;
+
+  // Total due callout
+  doc.setFillColor(255, 244, 230); doc.setDrawColor(232, 89, 12); doc.roundedRect(PW - 256, y, 220, 44, 6, 6, 'FD');
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(120); doc.text('AMOUNT DUE NOW', PW - 242, y + 17);
+  doc.setFontSize(16); doc.setTextColor(232, 89, 12); doc.text(depAmt ? money2(depAmt) : 'See contract', PW - 48, y + 34, { align: 'right' });
+  doc.setTextColor(0); y += 70;
+
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(10.5); doc.text('How to Pay', 36, y); y += 16;
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5);
+  const payLines = doc.splitTextToSize(c.payBy + (B.phone || B.email ? ` Contact: ${[B.phone, B.email].filter(Boolean).join(' · ')}` : ''), PW - 72);
+  doc.text(payLines, 36, y); y += payLines.length * 14 + 16;
+  doc.setFontSize(8.5); doc.setTextColor(100);
+  doc.text(`Remaining balance (${100 - (+m1.pct || 0)}%): ${dispTotal ? money2(rnd2(dispTotal - depAmt)) : 'per payment schedule'} per signed agreement milestones.`, 36, y);
+  doc.text('Prepared with Primus 3D. No payment is collected directly through this PDF.', 36, PH - 26);
   return doc.output('blob');
 }

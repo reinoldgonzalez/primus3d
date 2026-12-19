@@ -28,6 +28,20 @@ export function contractIssues(c: Contract, license: string): string[] {
 }
 
 /** Add the "Agreement & Florida notices" pages to a jsPDF document (landscape letter). */
+/** Compute cent-accurate milestone amounts, placing any rounding remainder on the final milestone so they sum exactly to total. */
+export function milestoneAmounts(total: number, schedule: Milestone[]): number[] {
+  const rnd2 = (n: number) => Math.round(n * 100) / 100;
+  const tot = rnd2(total);
+  const amts = schedule.map(m => rnd2(tot * (+m.pct || 0) / 100));
+  if (amts.length && tot > 0) {
+    const sumPct = schedule.reduce((a, m) => a + (+m.pct || 0), 0);
+    if (Math.abs(sumPct - 100) < 0.01) {
+      const prev = amts.slice(0, -1).reduce((a, b) => a + b, 0);
+      amts[amts.length - 1] = rnd2(tot - prev);
+    }
+  }
+  return amts;
+}
 export function addContractPages(doc: any, opt: { total: number; money: (n: number) => string; biz: { name: string; phone: string; email: string; license: string }; P: Project }) {
   const c = getContract(opt.P); if (!c.on) return; const PW = doc.internal.pageSize.getWidth(), PH = doc.internal.pageSize.getHeight(); const B = opt.biz; const P = opt.P;
   doc.addPage(); doc.setTextColor(0); let y = 40; const X = 36, MW = PW - 72;
@@ -39,7 +53,7 @@ export function addContractPages(doc: any, opt: { total: number; money: (n: numb
   // payment schedule
   doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.text('Payment schedule', X, y); y += 15; doc.setFontSize(9);
   doc.text('Milestone', X, y); doc.text('%', X + 330, y, { align: 'right' }); doc.text('Amount', X + 440, y, { align: 'right' }); y += 4; doc.setLineWidth(0.5); doc.line(X, y, X + 450, y); y += 11; doc.setFont('helvetica', 'normal');
-  let sum = 0; for (const m of c.schedule) { const pct = +m.pct || 0; sum += pct; doc.text(m.name || '—', X, y); doc.text(pct + '%', X + 330, y, { align: 'right' }); doc.text(opt.total ? opt.money(opt.total * pct / 100) : '___________', X + 440, y, { align: 'right' }); y += 13; }
+  const amts = milestoneAmounts(opt.total, c.schedule); let sum = 0; c.schedule.forEach((m, i) => { const pct = +m.pct || 0; sum += pct; doc.text(m.name || '—', X, y); doc.text(pct + '%', X + 330, y, { align: 'right' }); doc.text(opt.total ? opt.money(amts[i]) : '___________', X + 440, y, { align: 'right' }); y += 13; });
   doc.line(X, y - 9, X + 450, y - 9); doc.setFont('helvetica', 'bold'); doc.text('Total', X, y + 2); doc.text(sum + '%', X + 330, y + 2, { align: 'right' }); doc.text(opt.total ? opt.money(opt.total) : 'price on request', X + 440, y + 2, { align: 'right' }); y += 18;
   para('How to pay: ' + c.payBy, 9);
   const dep = +c.schedule[0]?.pct || 0; if (dep > 10) para(`Because the deposit is more than 10% of the contract price, Florida law (F.S. 489.126) requires the contractor to apply for permits within 30 days and start work within 90 days after the permit is issued, unless the owner agrees otherwise in writing.`, 8.5);

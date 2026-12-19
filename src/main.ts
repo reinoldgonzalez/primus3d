@@ -17,7 +17,9 @@ import { warmOcr, analyze, cropPage, prepare, cropToDrawing, readAreaTable, foot
 import { geocodeExact, leeStreetLines, frontFromStreets, setbackIssues, lotFrame, leeStreet, SETBACK_DEFAULTS, leeFlood, leeParcel, leeParcelByStrap, leeStrapByAddress, aerialImage, leeBuildings, AERIALS, toLocal, setbacks, edgeName, lotArea } from './site';
 import * as THREE from 'three';
 import { shareUrl, decodeProject, getBiz, setBiz, useLinkBiz } from './share';
-import { exportPNG, exportPDF, shareOrDownload, renderPlanCanvas, exportPermitPDF, download } from './export';
+import { exportPNG, exportPDF, exportMaterialOrderPDF, exportDepositInvoicePDF, shareOrDownload, renderPlanCanvas, exportPermitPDF, download } from './export';
+import { openNumpad, closeNumpad } from './numpad';
+import { SEASON_LABEL, type Season } from './solar';
 import { exportDXF } from './dxf';
 import { CATALOG, CATEGORIES, OPENINGS, CAT_BY_KEY, PAINTS, FINISHES, MATS, HEADERS, HEADER_BY_KEY, autoHeader, CAT_GROUPS, groupOf, syncSizeName } from './catalog';
 import { netArea, isSurfaceObj, isSurfaceRoom, setLayer, netOf, layerOrder } from './layers';
@@ -48,7 +50,7 @@ const v3 = new View3D($('#v3d'), {
 });
 scx.v3 = v3; let paintMode = false; let mockOn = false;
 /** ✏️ 3D mockup pen: on = draw on walls / floors instead of orbiting (two fingers still orbit / zoom). */
-function setMock(on: boolean) { mockOn = on; MK.setMockup(v3, on); if (on) { paintMode = false; document.getElementById('paintbar')?.remove(); MK.mockBar(v3, () => setMock(false)); document.documentElement.style.setProperty('--stageTop', ($('#stage').getBoundingClientRect().top | 0) + 'px'); { const mob = matchMedia('(max-width: 760px)').matches; toast(mob ? 'Draw on a wall or floor' : 'Draw on a wall or floor · two fingers or right-drag to orbit', mob ? 1800 : 3000); $('#toast').classList.add('sketchy'); setTimeout(() => $('#toast').classList.remove('sketchy'), 2200); } } else document.getElementById('mockbar')?.remove(); renderDock(); } v3.onWallTap = (kind, id) => { if (paintMode && view === '3d' && !store.readOnly) SC.paintBar(scx, kind, id); };
+function setMock(on: boolean) { mockOn = on; MK.setMockup(v3, on); if (on) { paintMode = false; document.getElementById('paintbar')?.remove(); MK.mockBar(v3, () => setMock(false)); document.documentElement.style.setProperty('--stageTop', ($('#stage').getBoundingClientRect().top | 0) + 'px'); { const mob = matchMedia('(max-width: 760px)').matches; toast(mob ? 'Draw on a wall or floor' : 'Draw on a wall or floor · two fingers or right-drag to orbit', mob ? 1800 : 3000); $('#toast').classList.add('sketchy'); setTimeout(() => $('#toast').classList.remove('sketchy'), 2200); } } else document.getElementById('mockbar')?.remove(); renderDock(); } v3.onWallTap = (kind, id) => { if (paintMode && view === '3d' && !store.readOnly) SC.handlePaintTap(scx, kind, id); };
 store.on(w => { if (w === 'select' && !store.sel) document.getElementById('paintbar')?.remove(); });
 const photo = new PhotoView($('#photo') as HTMLCanvasElement);
 photo.onChange = () => renderDock();
@@ -171,11 +173,18 @@ async function togglePresent(force?: boolean) {
   if (!presenter) { const { Presenter } = await import('./present'); presenter = new Presenter(v3); }
   v3.presenting = true; v3.needsBuild = true; await presenter.enable(); renderDock();
   const sl = h('input', { type: 'range', min: '0', max: '100', value: String(Math.round(presenter.time * 100)), 'aria-label': 'Time of day' }) as HTMLInputElement;
-  sl.addEventListener('input', () => { const t = +sl.value / 100; presenter!.setTime(t); const m = t < 0.31 ? 'day' : t < 0.68 ? 'golden' : t < 0.95 ? 'evening' : 'night'; if (m !== presenter!.mood) { presenter!.mood = m; document.getElementById('moods')?.replaceWith(SC.moodChips(scx, m, x => { sl.value = String(Math.round(MOOD_SL[x] * 100)); })); } });
+  const timeLbl = h('span', { class: 'ptime' }, presenter.solarLabel || '') as HTMLElement;
+  const seasons: Season[] = ['summer', 'equinox', 'winter'];
+  const seasonBtn = h('button', { class: 'chip pseason', 'aria-label': 'Sun path season', title: 'Switch sun-path season (Cape Coral 26.56°N)', onclick: () => { const nx = seasons[(seasons.indexOf(presenter!.season) + 1) % seasons.length]; presenter!.setSeason(nx); seasonBtn.textContent = SEASON_LABEL[nx]; timeLbl.textContent = presenter!.solarLabel; } }, SEASON_LABEL[presenter.season]) as HTMLButtonElement;
+  sl.addEventListener('input', () => { const t = +sl.value / 100; presenter!.setTime(t); timeLbl.textContent = presenter!.solarLabel; const m = t < 0.31 ? 'day' : t < 0.68 ? 'golden' : t < 0.95 ? 'evening' : 'night'; if (m !== presenter!.mood) { presenter!.mood = m; document.getElementById('moods')?.replaceWith(SC.moodChips(scx, m, x => { sl.value = String(Math.round(MOOD_SL[x] * 100)); timeLbl.textContent = presenter!.solarLabel; })); } });
   scx.v3 = v3; const st: any = (store.p as any).style; if (st?.mood) presenter.setMood(st.mood);
+  timeLbl.textContent = presenter.solarLabel;
   const acts = h('div', { class: 'pchips pacts' }, ...([['🎨', 'Style', () => SC.stylePicker(scx)], ['🏡', 'Dollhouse', async () => { await SC.dollhouse(scx, !v3.dollhouse); renderDock(); }], ['🎬', 'Reveal clip', () => SC.revealClip(scx)], ['📸', 'Snapshot', () => SC.snapshot(scx)], ['🔖', 'Views', () => SC.viewsMenu(scx)]] as [string, string, () => any][]).map(([i, l, f]) => h('button', { class: 'chip', 'aria-label': l, title: l, onclick: f }, i + ' ' + l)));
-  $('#stage').append(h('div', { id: 'presbar' }, h('div', { class: 'prow' }, SC.moodChips(scx, presenter.mood, m => { sl.value = String(Math.round(MOOD_SL[m] * 100)); }), h('span', {}, '☀️'), sl, h('span', {}, '🌙'), h('button', { class: 'btn pmore', 'aria-label': 'More options', title: 'More options', onclick: () => { $('#presbar').classList.toggle('open'); fitPb(); } }, '⋯'), h('button', { class: 'btn', 'aria-label': 'Close presentation', onclick: () => togglePresent(false) }, '✕')), h('div', { class: 'prow prow2' }, acts, tierChips(store.p))));
-  const pb = $('#presbar'); fitPb = () => setTimeout(fit, 0); const fit = () => document.documentElement.style.setProperty('--presh', (pb.offsetHeight + 24) + 'px'); fit(); setTimeout(fit, 300); // keep the selection bar above the slider panel
+  const colBtn = h('button', { class: 'btn pcol', 'aria-label': 'Collapse realistic controls', title: 'Hide controls to see full 3D view', onclick: () => { const p = $('#presbar'); const c = p.classList.toggle('collapsed'); colBtn.textContent = c ? '✨ Controls ▴' : '▾'; colBtn.setAttribute('aria-label', c ? 'Show realistic controls' : 'Collapse realistic controls'); fitPb(); } }, '▾') as HTMLButtonElement;
+  $('#stage').append(h('div', { id: 'presbar' },
+    h('div', { class: 'prow' }, SC.moodChips(scx, presenter.mood, m => { sl.value = String(Math.round(MOOD_SL[m] * 100)); timeLbl.textContent = presenter!.solarLabel; }), h('span', { class: 'psun' }, '☀️'), sl, h('span', { class: 'psun' }, '🌙'), timeLbl, seasonBtn, h('button', { class: 'btn pmore', 'aria-label': 'More options', title: 'More options', onclick: () => { $('#presbar').classList.toggle('open'); fitPb(); } }, '⋯'), colBtn, h('button', { class: 'btn pclose', 'aria-label': 'Close presentation', onclick: () => togglePresent(false) }, '✕')),
+    h('div', { class: 'prow prow2' }, acts, tierChips(store.p))));
+  const pb = $('#presbar'); fitPb = () => setTimeout(fit, 0); const fit = () => document.documentElement.style.setProperty('--presh', (pb.offsetHeight + 14) + 'px'); fit(); setTimeout(fit, 300);
 }
 /** Augmented reality: real size (walk around it in the yard) or tabletop size. */
 async function arMenu() {
@@ -237,10 +246,11 @@ function lengthEditor(id: string, sx?: number, sy?: number) {
   let anchor: 'auto' | 'a' | 'center' | 'b' = 'auto';
   const inp = h('input', { class: 'inp', value: fmtLen(SK.wallLenOf(w)), 'aria-label': 'Wall length', inputmode: 'decimal', autocomplete: 'off', enterkeyhint: 'done' }) as HTMLInputElement;
   const anc = h('div', { class: 'pchips', role: 'group', 'aria-label': 'Keep fixed' }); const drawA = () => { anc.innerHTML = ''; for (const [v, l] of [['auto', 'Auto'], ['a', 'Start'], ['center', 'Center'], ['b', 'End']] as const) anc.append(h('button', { class: 'chip' + (anchor === v ? ' on' : ''), 'aria-label': 'Keep ' + l + ' fixed', onclick: () => { anchor = v; drawA(); } }, l)); }; drawA();
-  const box = h('div', { id: 'leneditor', role: 'dialog', 'aria-label': 'Set wall length' }, h('b', {}, w.curve ? '⌒ Curved wall length' : '📏 Wall length'), inp, h('small', { class: 'muted' }, 'Keep fixed:'), anc,
-    h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => box.remove() }, 'Cancel'), h('button', { class: 'btn primary', onclick: () => apply() }, 'Set')));
-  const apply = () => { const v = parseSize(inp.value); if (!v) { inp.classList.add('bad'); toast('Try 12\' 6" · 12 6 · 150" · 3.5m'); return; } let ok = false; store.mutate(P => { ok = SK.setWallLength(P, id, v, anchor); }); box.remove(); if (ok) toast(`Wall set to ${fmtLen(v)} · corners kept joined · Undo to go back`); };
-  inp.addEventListener('keydown', e => { if (e.key === 'Enter') apply(); if (e.key === 'Escape') box.remove(); });
+  const kpBtn = h('button', { type: 'button', class: 'btn sq', title: 'Feet/inches keypad', 'aria-label': 'Open keypad', onclick: () => openNumpad({ title: 'Wall length', value: inp.value, onApply: val => { inp.value = val; apply(); } }) }, '⌨️');
+  const box = h('div', { id: 'leneditor', role: 'dialog', 'aria-label': 'Set wall length' }, h('b', {}, w.curve ? '⌒ Curved wall length' : '📏 Wall length'), h('div', { class: 'row' }, inp, kpBtn), h('small', { class: 'muted' }, 'Keep fixed:'), anc,
+    h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => { closeNumpad(); box.remove(); } }, 'Cancel'), h('button', { class: 'btn primary', onclick: () => apply() }, 'Set')));
+  const apply = () => { const v = parseSize(inp.value); if (!v) { inp.classList.add('bad'); toast('Try 12\' 6" · 12 6 · 150" · 3.5m'); return; } let ok = false; store.mutate(P => { ok = SK.setWallLength(P, id, v, anchor); }); closeNumpad(); box.remove(); if (ok) toast(`Wall set to ${fmtLen(v)} · corners kept joined · Undo to go back`); };
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') apply(); if (e.key === 'Escape') { closeNumpad(); box.remove(); } });
   const st = $('#stage'); st.append(box); const r = st.getBoundingClientRect(); const pr = $('#plan').getBoundingClientRect();
   if (sx != null && sy != null) { box.style.left = Math.max(8, Math.min(r.width - box.offsetWidth - 8, pr.left - r.left + sx - box.offsetWidth / 2)) + 'px'; box.style.top = Math.max(8, Math.min(r.height - box.offsetHeight - 8, pr.top - r.top + sy + 18)) + 'px'; } else box.classList.add('center');
   setTimeout(() => { inp.focus(); inp.select(); }, 30);
@@ -275,10 +285,11 @@ function updateDraftBar() {
   if (view !== 'plan' || plan.tool !== 'wall' || !plan.wallStart) { bar.style.display = 'none'; return; }
   if (bar.style.display !== 'none' && bar.dataset.built) { const inp = bar.querySelector('input') as HTMLInputElement; if (document.activeElement !== inp && plan.cursor) inp.placeholder = fmtLen(dist(plan.wallStart, plan.cursor)); return; }
   bar.innerHTML = ''; bar.dataset.built = '1'; bar.style.display = '';
-  const inp = h('input', { class: 'inp', placeholder: 'Length e.g. 12 6', autocomplete: 'off', autocapitalize: 'off', enterkeyhint: 'done' }) as HTMLInputElement;
+  const inp = h('input', { class: 'inp', placeholder: '12 6 or 12\'6"', autocomplete: 'off', autocapitalize: 'off', enterkeyhint: 'done' }) as HTMLInputElement;
   const add = (ang?: number) => { const L = parseLen(inp.value); if (!L) { toast('Type a length first, e.g. 12 6 or 12\' 6"'); inp.focus(); return; } plan.addWallExact(L, ang ?? plan.lastDir); inp.value = ''; };
   inp.addEventListener('keydown', e => { if (e.key === 'Enter') add(); });
-  bar.append(inp,
+  const npb = h('button', { type: 'button', class: 'btn sq', title: 'Feet/inches keypad', 'aria-label': 'Open keypad', onclick: () => openNumpad({ title: 'Wall length', value: inp.value, onApply: val => { inp.value = val; } }) }, '⌨️');
+  bar.append(inp, npb,
     h('button', { class: 'btn sq', title: 'Right', onclick: () => add(0) }, '→'), h('button', { class: 'btn sq', title: 'Down', onclick: () => add(Math.PI / 2) }, '↓'),
     h('button', { class: 'btn sq', title: 'Left', onclick: () => add(Math.PI) }, '←'), h('button', { class: 'btn sq', title: 'Up', onclick: () => add(-Math.PI / 2) }, '↑'),
     h('button', { class: 'btn primary', onclick: () => { plan.finishWall(); } }, '✓ Done'));
@@ -301,6 +312,8 @@ function renderCtx() {
   if (s.kind === 'wall') { B('📏', 'Length', () => lengthEditor(it.id)); B('📐', 'Elevation', () => PRO.openElevation(it.id)); B('🎨', 'Paint', () => openSheet('props', 'color')); B('➗', 'Split', () => splitWall(it)); B('🔗', 'Join', () => { let k = 0; store.mutate(p => { k = mergeCollinearWalls(p); }); store.select(null); toast(k ? `Joined ${k} straight wall piece${k > 1 ? 's' : ''} that met end to end.` : 'Nothing to join — no straight walls meet end to end without a crossing wall.'); }); }
   if (s.kind !== 'background' && s.kind !== 'scan') B('🗑️', 'Delete', () => deleteSel(), 'danger');
   B('✕', 'Done', () => store.select(null));
+  const syncCtxFade = () => c.classList.toggle('more-r', c.scrollWidth - c.clientWidth - c.scrollLeft > 8);
+  c.onscroll = syncCtxFade; requestAnimationFrame(syncCtxFade);
 }
 /** Break a cabinet run into separate standard boxes (each one can then be resized, recolored or deleted). */
 const RUN_SHAPES = ['cabRun', 'cabRunSink', 'cabRunRange', 'upperRun'];
@@ -597,7 +610,7 @@ async function openMenu() {
     F('📥', 'Open project file (.json)', '.json,application/json', fs => importJSON(fs[0])), I('💾', 'Save project file (.json backup)', () => exportJSON()),
     I('📏', `Units: ${getUnits() === 'imperial' ? 'feet & inches' : 'metric'} (tap to switch)`, () => { const u = getUnits() === 'imperial' ? 'metric' : 'imperial'; setUnits(u); store.mutate(p => { p.units = u; }); }),
     I('📒', 'Price book: your material + labor rates', () => priceBookMenu()), I('🏢', 'Business info (proposals & customer links)', () => bizMenu()), I('📄', 'Contract terms: payment schedule + Florida notices', () => contractMenu()), I('🛖', 'Roof: hip / gable, pitch, overhang', () => roofMenu()), I('🎬', 'Flythrough video (MP4)', () => videoMenu()), I('☀️', 'Display: sunlight mode & text size', () => displayMenu()),
-    I('⚙️', 'Default wall height & thickness', () => defaultsMenu()), I('💲', 'Takeoff, prices & options', () => openTakeoff()), I('❓', 'Help & tips', () => help()));
+    I('⚙️', 'Default wall height & thickness', () => defaultsMenu()), I('💲', 'Takeoff, prices & options', () => openTakeoff()), I('🎬', 'Driveway Present (homeowner handoff)', () => toggleDriveway(true)), I('❓', 'Help & tips', () => help()));
   if (!standalone()) list.append(I('⬇️', document.body.classList.contains('desk') ? 'Install as an app on this computer' : 'Install app on this phone', () => installApp()));
   if (store.p.background) list.prepend(I('🖼️', 'Blueprint settings (scale, opacity, lock)', () => { store.select({ kind: 'background', id: 'bg' }); openSheet('props'); }));
   if (store.p.scan) list.prepend(I('🧊', 'Scan settings (scale, floor, walls)', () => { store.select({ kind: 'scan', id: 'scan' }); openSheet('props'); }));
@@ -605,14 +618,14 @@ async function openMenu() {
 }
 async function shareMenu() {
   const r = await modal('Share / export', h('div', { class: 'menu' },
-    ...([['link', '🔗', 'Customer link (view in 3D + approve, no login)'], ['pdf', '📄', 'Proposal PDF (plan, estimate, options, 3D view)'], ['permit', '🏛️', 'Permit sheets PDF (site plan, pool plan, barrier)'], ['png', '🖼️', 'Floor plan image (PNG)'], ['shot', '📸', '3D view screenshot'], ['photo', '🌴', 'Photo design image'], ['sketch', '✍️', 'Dimensioned sketch sheet PDF'], ['elev', '📐', 'Wall elevations (view + flip through walls)'], ['csv', '📊', 'Spreadsheet CSV (rooms, openings, takeoff)'], ['glb', '🧊', '3D model GLB (SketchUp / Blender / AR)'], ['obj', '🧱', '3D model OBJ'], ['dxf', '📐', 'CAD file (DXF)'], ['json', '💾', 'Project file (backup / send to another device)']] as const)
+    ...([['link', '🔗', 'Customer link (view in 3D + approve, no login)'], ['pdf', '📄', 'Proposal PDF (plan, estimate, options, 3D view)'], ['matorder', '📋', 'Material Order PDF (No prices — for supplier/crew)'], ['deposit', '💵', 'Deposit Invoice PDF (Milestone #1)'], ['permit', '🏛️', 'Permit sheets PDF (site plan, pool plan, barrier)'], ['png', '🖼️', 'Floor plan image (PNG)'], ['shot', '📸', '3D view screenshot'], ['photo', '🌴', 'Photo design image'], ['sketch', '✍️', 'Dimensioned sketch sheet PDF'], ['elev', '📐', 'Wall elevations (view + flip through walls)'], ['csv', '📊', 'Spreadsheet CSV (rooms, openings, takeoff)'], ['glb', '🧊', '3D model GLB (SketchUp / Blender / AR)'], ['obj', '🧱', '3D model OBJ'], ['dxf', '📐', 'CAD file (DXF)'], ['json', '💾', 'Project file (backup / send to another device)']] as const)
       .map(([v, i, l]) => h('button', { class: 'mi', onclick: () => closeModal(v) }, h('span', { class: 'mii' }, i), l))), []);
   if (r === 'link') shareLink(); if (r === 'permit') { toast('Building permit sheets…'); exportPermitPDF().then(b => shareOrDownload(b, fileBase() + '-permit.pdf')); }
   if (r === 'sketch') { toast('Building sketch sheet…'); PRO.sketchSheetPDF((W, H, ss) => renderPlanCanvas(W, H, { withBackground: false, underlay: null, ss, margin: 70 })).then(b => shareOrDownload(b, fileBase() + '-sketch.pdf')); }
   if (r === 'elev') { if (view !== 'plan') setView('plan'); PRO.openElevation(store.sel?.kind === 'wall' ? store.sel.id : undefined); }
   if (r === 'csv') shareOrDownload(new Blob([PRO.projectCSV(store.p, takeoff().lines as any)], { type: 'text/csv;charset=utf-8' }), fileBase() + '.csv');
   if (r === 'glb' || r === 'obj') { toast('Building 3D model…'); PRO.export3D(v3, r).then(b => shareOrDownload(b, fileBase() + '.' + r)); }
-  if (r === 'pdf') doExportPDF(); if (r === 'png') doExportPNG(); if (r === 'shot') doShot(); if (r === 'dxf') shareOrDownload(exportDXF(store.p), fileBase() + '.dxf'); if (r === 'json') exportJSON();
+  if (r === 'pdf') doExportPDF(); if (r === 'matorder') { toast('Building Material Order PDF (no prices)…'); exportMaterialOrderPDF().then(b => shareOrDownload(b, fileBase() + '-material-order.pdf')); } if (r === 'deposit') { toast('Building Deposit Invoice PDF…'); exportDepositInvoicePDF().then(b => shareOrDownload(b, fileBase() + '-deposit-invoice.pdf')); } if (r === 'png') doExportPNG(); if (r === 'shot') doShot(); if (r === 'dxf') shareOrDownload(exportDXF(store.p), fileBase() + '.dxf'); if (r === 'json') exportJSON();
   if (r === 'photo') { if (view !== 'photo') setView('photo'); const b = await photo.exportBlob(); if (b) shareOrDownload(b, fileBase() + '-photo-design.jpg'); else toast('Make a photo design first'); }
 }
 const fileBase = () => (store.p.name || 'primus3d').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || 'primus3d';
@@ -1567,7 +1580,82 @@ applyDesk(); deskMQ.addEventListener?.('change', applyDesk);
 let installEvt: any = null; const installBtn = $('#installBtn');
 const standalone = () => window.matchMedia('(display-mode: standalone)').matches || window.matchMedia('(display-mode: window-controls-overlay)').matches || (navigator as any).standalone === true;
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; if (!standalone()) installBtn.hidden = false; });
-window.addEventListener('appinstalled', () => { installEvt = null; installBtn.hidden = true; toast('Installed — open Primus 3D from your Start menu or desktop'); });
+window.addEventListener('appinstalled', () => { installEvt = null; installBtn.hidden = true; toast(document.body.classList.contains('desk') ? 'Installed — open Primus 3D from your Start menu or desktop' : 'Installed on your home screen'); });
+
+// ---------- 🎬 One-Tap "Driveway Present" Mode (Read-Only Homeowner Handoff) ----------
+let drivewayOn = false;
+let prevReadOnly = false;
+async function toggleDriveway(force?: boolean) {
+  const want = force ?? !drivewayOn;
+  document.getElementById('driveway')?.remove();
+  if (!want) {
+    drivewayOn = false;
+    store.readOnly = prevReadOnly;
+    document.body.classList.remove('driveway');
+    renderDock(); renderTop(); return;
+  }
+  drivewayOn = true;
+  prevReadOnly = store.readOnly;
+  store.readOnly = true;
+  document.body.classList.add('driveway');
+  if (view !== '3d' && view !== 'walk') setView('3d');
+  if (!presenter?.on) await togglePresent(true);
+  const moods: Array<['day' | 'golden' | 'evening' | 'night', string]> = [['day', '☀️ Day'], ['golden', '🌅 Golden'], ['evening', '🌆 Evening'], ['night', '🌙 Night']];
+  let mIdx = Math.max(0, moods.findIndex(([k]) => k === presenter?.mood));
+  const opts = options(store.p);
+  let tIdx = Math.max(0, tierPick);
+  const views: Array<['3d' | 'walk' | 'dollhouse', string]> = [['3d', '🔄 3D'], ['walk', '🚶 Walk'], ['dollhouse', '🏡 Dollhouse']];
+  let vIdx = v3.dollhouse ? 2 : view === 'walk' ? 1 : 0;
+
+  const moodBtn = h('button', { class: 'dw-pill', 'aria-label': 'Switch mood', onclick: () => { mIdx = (mIdx + 1) % moods.length; presenter?.setMood(moods[mIdx][0]); moodBtn.textContent = moods[mIdx][1]; } }, moods[mIdx][1]) as HTMLButtonElement;
+  const tierLabel = () => { const o = opts[tIdx] || opts[0]; const tot = takeoff().total; return `⭐ ${o.name}${tot ? ' · ' + money2(optionPrice(o, tot)) : ''}`; };
+  const tierBtn = h('button', { class: 'dw-pill', 'aria-label': 'Switch tier', onclick: () => { tIdx = (tIdx + 1) % opts.length; tierPick = tIdx; const o = opts[tIdx]; setViewSkin(o.skin || DEFAULT_OPTIONS.find(d => d.name === o.name)?.skin || null, Math.min(tIdx, 2)); v3.needsBuild = true; tierBtn.textContent = tierLabel(); } }, tierLabel()) as HTMLButtonElement;
+  const viewBtn = h('button', { class: 'dw-pill', 'aria-label': 'Switch view', onclick: async () => {
+    vIdx = (vIdx + 1) % views.length; const [k, lbl] = views[vIdx]; viewBtn.textContent = lbl;
+    if (k === 'walk') { if (v3.dollhouse) await SC.dollhouse(scx, false, false); setView('walk'); }
+    else if (k === 'dollhouse') { if (view !== '3d') setView('3d'); await SC.dollhouse(scx, true, false); }
+    else { if (v3.dollhouse) await SC.dollhouse(scx, false, false); setView('3d'); }
+  } }, views[vIdx][1]) as HTMLButtonElement;
+
+  const shareBtn = h('button', { class: 'dw-top', 'aria-label': 'Share customer link', onclick: async () => {
+    let url = await shareUrl(store.p); if (presenter?.on) { url += '&t=' + String(presenter.mood).toLowerCase(); if (v3.dollhouse) url += '&m=dollhouse'; }
+    if ((navigator as any).share) { try { await (navigator as any).share({ title: store.p.name || '3D Design', url }); return; } catch { /* fallback */ } }
+    try { await navigator.clipboard.writeText(url); toast('Customer 3D link copied!'); } catch { toast(url, 5000); }
+  } }, '🔗 Share');
+  const signBtn = h('button', { class: 'dw-top primary', 'aria-label': 'Sign proposal', onclick: async () => {
+    approveModal(store.p, getBiz());
+    const wantDep = await modal('Deposit Invoice', h('p', {}, 'Download the Milestone #1 Deposit Invoice PDF now?'), [{ label: 'Not now', value: false }, { label: '💵 Deposit Invoice PDF', primary: true, value: true }]);
+    if (wantDep) { const dep = await exportDepositInvoicePDF(); await shareOrDownload(dep, fileBase() + '-deposit-invoice.pdf'); }
+  } }, '✍️ Sign');
+  const exitBtn = h('button', { class: 'dw-top', 'aria-label': 'Exit present mode', onclick: () => toggleDriveway(false) }, '✕ Exit');
+
+  const hud = h('div', { id: 'driveway', role: 'region', 'aria-label': 'Driveway presentation mode' },
+    h('div', { class: 'dw-head' }, h('span', { class: 'dw-name' }, store.p.name || 'Design Presentation'), h('div', { class: 'dw-acts' }, shareBtn, signBtn, exitBtn)),
+    h('div', { class: 'dw-foot' }, moodBtn, tierBtn, viewBtn));
+  document.body.append(hud);
+}
+
+// ---------- PWA "Update ready — Reload" banner ----------
+function showUpdateBanner(reg?: ServiceWorkerRegistration) {
+  if (document.getElementById('updbar')) return;
+  const bar = h('div', { id: 'updbar', role: 'status' },
+    h('span', {}, '✨ Update ready'),
+    h('button', { class: 'btn primary', onclick: () => { reg?.waiting?.postMessage({ type: 'SKIP_WAITING' }); location.reload(); } }, 'Reload'),
+    h('button', { class: 'btn', 'aria-label': 'Dismiss update', onclick: () => bar.remove() }, '✕'));
+  document.body.append(bar);
+}
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.getRegistration().then(reg => {
+    if (!reg) return;
+    if (reg.waiting) showUpdateBanner(reg);
+    reg.addEventListener('updatefound', () => {
+      const nw = reg.installing; if (!nw) return;
+      nw.addEventListener('statechange', () => { if (nw.state === 'installed' && navigator.serviceWorker.controller) showUpdateBanner(reg); });
+    });
+  }).catch(() => {});
+  navigator.serviceWorker.addEventListener('controllerchange', () => showUpdateBanner());
+}
+
 async function installApp() { if (!installEvt) {
   const ua = navigator.userAgent || ''; const isIOS = /iPhone|iPad|iPod/i.test(ua); const isDesk = document.body.classList.contains('desk');
   const steps = isDesk
@@ -1582,7 +1670,7 @@ installBtn.addEventListener('click', installApp);
 (window as any).__p3d = { sc: SC, scx: () => { scx.v3 = v3; return scx; }, presenter: () => presenter, togglePresent, layers: { netOf, setLayer, netArea, layerOrder }, catalog: { CATALOG, OPENINGS, MATS, HEADERS, groupOf }, openCatalog, addAllHeaders, setViewSkin, tierChips,
   catCheck: async () => { const m = await import('./thumbs'); const bad: string[] = []; let meshes = 0; for (const k of [...OPENINGS.map(o => o.key), ...CATALOG.map(c => c.key)]) { try { const g = m.modelFor(k); if (!g) { bad.push(k + ':none'); continue; } let n = 0; g.traverse((x: any) => { if (x.isMesh) n++; }); meshes += n; const T = await import('three'); const b = new T.Box3().setFromObject(g); const sz = b.getSize(new T.Vector3()); if (!n || b.isEmpty() || !(sz.x > 0 && sz.y >= 0 && sz.z > 0) || ![sz.x, sz.y, sz.z].every(Number.isFinite)) bad.push(k + ':empty'); } catch (e: any) { bad.push(k + ':' + e.message); } } return { n: OPENINGS.length + CATALOG.length, meshes, bad }; },
   proposalPdf: async () => { const b = await exportPDF(null, true); const u8 = new Uint8Array(await b.arrayBuffer()); let s = ''; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode(...u8.subarray(i, i + 8192)); return btoa(s); }, contractMenu, priceBookMenu, cageMenu, videoMenu, recordVideo: async (o: any, force?: any) => { const r = await recordVideo(o, force); const u8 = new Uint8Array(await r.blob.arrayBuffer()); let s = ''; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode(...u8.subarray(i, i + 8192)); return { ext: r.ext, how: r.how, size: u8.length, b64: btoa(s) }; }, sizeDialog, parseSize3, roofMenu,
-  pro: PRO, sketchSheet: () => PRO.sketchSheetPDF((W, H, ss) => renderPlanCanvas(W, H, { withBackground: false, underlay: null, ss, margin: 70 })), presentToggle: (on?: boolean) => togglePresent(on), shareLinkUrl: async () => { let url = await shareUrl(store.p); if (presenter?.on) { url += '&t=' + String(presenter.mood).toLowerCase(); if (v3.dollhouse) url += '&m=dollhouse'; } return url; }, review: () => review, warmOcr, upload: uploadFiles, poolPreset, setbackIssues, store, plan, v3, photo, addRect, setView, takeoff, setbacks, shareUrl, renderCount: () => v3.renderCount(), permit: async () => shareOrDownload(await exportPermitPDF(), fileBase() + '-permit.pdf') };
+  pro: PRO, sketchSheet: () => PRO.sketchSheetPDF((W, H, ss) => renderPlanCanvas(W, H, { withBackground: false, underlay: null, ss, margin: 70 })), presentToggle: (on?: boolean) => togglePresent(on), shareLinkUrl: async () => { let url = await shareUrl(store.p); if (presenter?.on) { url += '&t=' + String(presenter.mood).toLowerCase(); if (v3.dollhouse) url += '&m=dollhouse'; } return url; }, review: () => review, warmOcr, upload: uploadFiles, poolPreset, setbackIssues, store, plan, v3, photo, addRect, setView, takeoff, setbacks, shareUrl, renderCount: () => v3.renderCount(), drivewayPresent: (on?: boolean) => toggleDriveway(on), openNumpad, materialOrderPdf: async () => { const b = await exportMaterialOrderPDF(); const u8 = new Uint8Array(await b.arrayBuffer()); let s = ''; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode(...u8.subarray(i, i + 8192)); return btoa(s); }, depositInvoicePdf: async () => { const b = await exportDepositInvoicePDF(); const u8 = new Uint8Array(await b.arrayBuffer()); let s = ''; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode(...u8.subarray(i, i + 8192)); return btoa(s); }, permit: async () => shareOrDownload(await exportPermitPDF(), fileBase() + '-permit.pdf') };
 boot();
 window.addEventListener('beforeunload', () => { if (store.dirty && !store.readOnly) saveNow(); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && store.dirty && !store.readOnly) saveNow(); });

@@ -32,7 +32,7 @@ export class View3D {
   dollhouse = false; eyeH = 1.6; walkSegs: { ax: number; ay: number; bx: number; by: number; r: number }[] = [];
   glide: { fx: number; fz: number; tx: number; tz: number; t: number; dur: number } | null = null; walkTarget: { x: number; z: number; stuck: number } | null = null;
   tour: { curve: THREE.CatmullRomCurve3; t: number; dur: number } | null = null; onWalkTick: (() => void) | null = null; onWallTap: ((kind: string, id: string, floor?: string) => void) | null = null;
-  private dirty = 2; private renders = 0; private inCtrl = false; isAnimating: (() => boolean) | null = null;
+  private dirty = 2; private renders = 0; private inCtrl = false; private lastAnimT = 0; interacting = false; isAnimating: (() => boolean) | null = null;
   requestRender(frames = 2) { if (frames > this.dirty) this.dirty = frames; }
   renderCount() { return this.renders; }
   getYaw() { return this.yaw; }
@@ -60,7 +60,7 @@ export class View3D {
     store.on(w => { if (w !== 'select') this.needsBuild = true; else this.highlight(); this.requestRender(2); });
     new ResizeObserver(() => this.resize()).observe(host);
     const el = this.renderer.domElement;
-    el.addEventListener('pointerdown', e => { this.requestRender(3); if (e.pointerType === 'mouse') el.style.cursor = e.button === 0 ? 'grabbing' : 'move'; this.onDown(e); }); el.addEventListener('pointerup', () => { this.syncCursor(); this.requestRender(2); }); el.addEventListener('pointerenter', () => this.syncCursor()); el.addEventListener('wheel', () => this.requestRender(4), { passive: true }); el.addEventListener('contextmenu', e => e.preventDefault());
+    el.addEventListener('pointerdown', e => { this.interacting = true; this.requestRender(3); if (e.pointerType === 'mouse') el.style.cursor = e.button === 0 ? 'grabbing' : 'move'; this.onDown(e); }); el.addEventListener('pointerup', () => { this.syncCursor(); this.requestRender(2); }); el.addEventListener('pointerenter', () => this.syncCursor()); el.addEventListener('wheel', () => { this.interacting = true; this.requestRender(4); }, { passive: true }); el.addEventListener('contextmenu', e => e.preventDefault());
      el.addEventListener('pointermove', e => { if (this.pointers.size || this.drag) this.requestRender(2); this.onMove(e); }); el.addEventListener('pointerup', e => { this.onUp(e); this.requestRender(2); });
     window.addEventListener('keydown', e => { if (this.active && this.mode === 'walk' && !(e.target as any)?.closest?.('input,textarea,select')) { this.keys.add(e.key.toLowerCase()); this.requestRender(2); } });
     window.addEventListener('keyup', e => this.keys.delete(e.key.toLowerCase()));
@@ -93,7 +93,7 @@ export class View3D {
     this.walkSegs = walkSegments(P);
     if (P.mockups?.length && !P.mockHidden) this.model.add(buildMockups(P.mockups));
     // pool screen cages on areas
-    if (P.rooms.some(r => (r as any).cage && !r.hidden)) { if (cage3d) { for (const r of P.rooms) if ((r as any).cage && !r.hidden) { try { const g = cage3d.buildCage(r); if (g) this.model.add(g); } catch (e) { console.warn('cage', e); } } }
+    if (!this.dollhouse && P.rooms.some(r => (r as any).cage && !r.hidden)) { if (cage3d) { for (const r of P.rooms) if ((r as any).cage && !r.hidden) { try { const g = cage3d.buildCage(r); if (g) this.model.add(g); } catch (e) { console.warn('cage', e); } } }
       else if (!cageLoading) { cageLoading = true; import('./cage3d').then(m => { cage3d = m; this.needsBuild = true; }); } }
     // automatic roof: always in Present (unless turned off), on demand in the 3D editor
     if (this.mode !== 'walk' && !this.lowWalls && !this.dollhouse && P.walls.length >= 3 && (this.presenting ? (P as any).roof?.show !== false : this.showRoof)) {
@@ -110,11 +110,24 @@ export class View3D {
       m.position.y = 0.002; m.userData = { kind: 'room', id: r.id, floor: r.floor }; this.model.add(m);
       if (r.curb) { const pts = outl.map(p => new THREE.Vector3(p.x, 0.06, p.y)); pts.push(pts[0].clone()); const tube = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0), Math.max(16, pts.length * 3), 0.07, 6, false), new THREE.MeshStandardMaterial({ color: '#cfc9bd', roughness: 0.95 })); tube.userData = { kind: 'room', id: r.id }; this.model.add(tube); }
       if (!r.outdoor && r.showCeiling && !this.dollhouse && (this.showCeilings || this.mode === 'walk')) { const c = new THREE.Mesh(g.clone(), new THREE.MeshStandardMaterial({ color: '#fbfaf6', side: THREE.DoubleSide })); c.position.y = r.ceilingHeight; c.userData = { kind: 'room', id: r.id }; this.model.add(c); }
+      if (!r.outdoor && !this.lowWalls && outl.length >= 3) {
+        const bg = new THREE.Group(); bg.userData.wallGroup = true;
+        const bm = new THREE.MeshStandardMaterial({ color: '#f7f5f0', roughness: 0.55 });
+        const bh = 0.095, bt = 0.014;
+        for (let i = 0; i < outl.length; i++) {
+          const a = outl[i], b = outl[(i + 1) % outl.length]; const L = Math.hypot(b.x - a.x, b.y - a.y); if (L < 0.25) continue;
+          const ang = Math.atan2(b.y - a.y, b.x - a.x);
+          const m2 = new THREE.Mesh(new THREE.BoxGeometry(L, bh, bt), bm);
+          m2.position.set((a.x + b.x) / 2, bh / 2 + 0.003, (a.y + b.y) / 2); m2.rotation.y = -ang; m2.userData = { kind: 'room', id: r.id };
+          bg.add(m2);
+        }
+        if (bg.children.length) this.model.add(bg);
+      }
       if (this.showDims) { const c = polyCentroid(outl); this.model.add(lbl(`${r.name}<br><small>${fmtArea(nr ? nr.area : polyArea(outl))}${nr?.cut ? ' net' : ''}</small>`, c.x, 0.05, c.y, 'room')); }
     }
     if (P.objects.length && !catalog3d && !catalogLoading) { catalogLoading = true; import('./catalog3d').then(m => { catalog3d = m; this.needsBuild = true; }); }
     for (const o of P.objects) {
-      const it = CAT_BY_KEY[o.kind]; let g: THREE.Object3D;
+      const it = CAT_BY_KEY[o.kind]; if (this.dollhouse && it?.ceiling) continue; let g: THREE.Object3D;
       if (catalog3d) { const ms = MATS[it?.mset || '']?.[o._mi ?? o.mat ?? 0]; g = catalog3d.buildItem(it?.shape || 'box', o.w, o.d, o.h, o.color, o.finish || it?.finish, { top: ms?.top, water: ms?.water, shape: o.shape ?? it?.init?.shape, spa: o.spa ?? it?.init?.spa, sink: o.sink ?? it?.init?.sink, deck: o.deck }); }
       else g = new THREE.Mesh(new THREE.BoxGeometry(o.w, o.h, o.d), new THREE.MeshStandardMaterial({ color: o.color })), g.position.y = o.h / 2;
       const nt = NET.get(o.id); if (catalog3d && nt?.cut && nt.cuttable && isSurfaceObj(o)) g = catalog3d.buildCutSlab(localRings(nt.mp, o), o.h, o.color, o.finish || it?.finish);
@@ -231,7 +244,7 @@ export class View3D {
     const b = new THREE.Box3().setFromObject(this.model); if (this.scanObj && store.p.scan?.visible) b.union(new THREE.Box3().setFromObject(this.scanHolder));
     if (b.isEmpty()) b.set(new THREE.Vector3(-3, 0, -3), new THREE.Vector3(3, 2.7, 3));
     const c = b.getCenter(new THREE.Vector3()); const s = b.getSize(new THREE.Vector3()).length();
-    this.controls.target.copy(c); this.camera.position.set(c.x + s * 0.55, c.y + s * 0.75, c.z + s * 0.75); this.controls.update(); this.requestRender(2);
+    this.controls.target.copy(c); this.camera.position.set(c.x + s * 0.55, c.y + s * (this.presenting ? 0.48 : 0.75), c.z + s * (this.presenting ? 0.84 : 0.75)); this.controls.update(); this.requestRender(2);
   }
   setJoy(x: number, y: number) { this.joy.x = x; this.joy.y = y; if (x || y) this.requestRender(2); }
   loop(t: number) {
@@ -260,9 +273,12 @@ export class View3D {
       const px = p0.x, py = p0.y, pz = p0.z, tx = t0.x, ty = t0.y, tz = t0.z;
       this.inCtrl = true; this.controls.update(); this.inCtrl = false;
       const moved = Math.hypot(p0.x - px, p0.y - py, p0.z - pz) + Math.hypot(t0.x - tx, t0.y - ty, t0.z - tz);
-      if (moved > 2e-3) this.requestRender(2);
+      if (moved > 2e-3) { this.interacting = true; this.requestRender(2); }
+      else if (this.interacting && this.pointers.size === 0) { this.interacting = false; this.requestRender(1); }
     }
-    if (this.isAnimating?.()) this.requestRender(1);
+    if (this.dirty <= 0 && this.isAnimating?.()) {
+      if (t - this.lastAnimT >= 42) { this.lastAnimT = t; this.requestRender(1); }
+    }
     if (this.dirty <= 0) return;
     this.dirty--;
     this.onTick?.(dt);
