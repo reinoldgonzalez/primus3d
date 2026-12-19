@@ -172,7 +172,7 @@ export const CATALOG: CatItem[] = [
   C('shrub', 'Trees & shrubs', 'Shrub', f(3), f(3), f(3), '#4f8a3a', 'shrub', '🌿', { fp: 'circle' }),
   C('hedge', 'Trees & shrubs', 'Hedge 10\'', f(10), f(2.5), f(4), '#4f8a3a', 'box', '🌿'),
   C('sod', 'Ground cover', 'Grass / sod 20x20', f(20), f(20), i(1), '#6e9b4f', 'slab', '🟩'),
-  C('mulch', 'Ground cover', 'Mulch bed 4x12', f(12), f(4), i(3), '#6b4a32', 'slab', '🟫'),
+  C('mulch', 'Ground cover', 'Mulch bed 4x12', f(12), f(4), i(3), '#6b4a32', 'mulchBed', '🟫'),
   C('rock', 'Ground cover', 'Rock bed 4x12', f(12), f(4), i(3), '#c8c3b8', 'slab', '⬜', { finish: 'stone' }),
 ];
 
@@ -363,7 +363,7 @@ X('raised-bed', 'Walls & edging', 'Raised garden bed 4x8', f(8), f(4), i(18), '#
 X('sod40', 'Ground cover', 'Sod 40x40 (St. Augustine)', f(40), f(40), i(1), '#5f9140', 'slab', '🟩', { mset: 'sod' });
 X('turf', 'Ground cover', 'Artificial turf 15x20', f(20), f(15), i(1.5), '#5c9a3e', 'slab', '🟩', { mset: 'turf' });
 X('putting', 'Ground cover', 'Putting green 10x20', f(20), f(10), i(1.5), '#3f8a34', 'slab', '⛳', { finish: 'matte' });
-X('mulch-bed', 'Ground cover', 'Mulch bed 6x20', f(20), f(6), i(3), '#6b4a32', 'slab', '🟫', { mset: 'mulch' });
+X('mulch-bed', 'Ground cover', 'Mulch bed 6x20', f(20), f(6), i(3), '#6b4a32', 'mulchBed', '🟫', { mset: 'mulch' });
 X('rock-bed', 'Ground cover', 'River rock bed 4x20', f(20), f(4), i(3), '#9b948a', 'rocks', '🪨', { mset: 'rock' });
 X('pine-straw', 'Ground cover', 'Pine straw bed 6x12', f(12), f(6), i(3), '#a0703c', 'slab', '🟫');
 X('shell', 'Ground cover', 'Crushed shell / gravel 10x20', f(20), f(10), i(3), '#e4dccb', 'slab', '⬜', { finish: 'stone', tags: 'parking' });
@@ -543,7 +543,7 @@ X('printer', 'Furniture', 'Printer / copier stand', i(24), i(20), i(30), '#d9dbd
 X('printer-big', 'Furniture', 'Office copier (floor) 30"', i(30), i(26), i(40), '#c9ccd0', 'box', '🖨️', { tags: 'printer copier office' });
 // ---- Dec 11: retaining walls + everyday items that were missing ----
 X('ret-block', 'Walls & edging', 'Segmental block retaining wall 3\' · 16\'', f(16), i(12), f(3), '#a39c90', 'retBlock', '🧱', { mset: 'wallBlock', lotAlign: true, tags: 'retaining block wall segmental keystone allan versa-lok' });
-X('ret-stone', 'Walls & edging', 'Natural stone retaining wall 2\' · 12\'', f(12), i(18), f(2), '#8f8777', 'retStone', '🪨', { finish: 'stone', tags: 'retaining stone wall boulder dry stack fieldstone' });
+X('ret-stone', 'Walls & edging', 'Natural stone retaining wall 2\' · 12\'', f(12), i(18), f(2), '#a59b8a', 'retStone', '🪨', { finish: 'stone', tags: 'retaining stone wall boulder dry stack fieldstone' });
 X('ret-timber', 'Walls & edging', 'Timber retaining wall 2\' · 12\'', f(12), i(8), f(2), '#7a5a3c', 'retTimber', '🪵', { finish: 'wood', tags: 'retaining timber wall landscape tie wood sleeper' });
 X('ret-tier', 'Walls & edging', 'Tiered garden retaining wall (2 steps) 16\'', f(16), i(36), f(3), '#a39c90', 'retTier', '🧱', { finish: 'stone', tags: 'retaining tiered terrace curved garden wall planter' });
 X('ret-curve', 'Walls & edging', 'Curved retaining wall 18" · 10\'', f(10), f(3), i(18), '#b0a898', 'retCurve', '🧱', { fp: 'arc', mset: 'wallBlock', tags: 'retaining curved block wall garden border' });

@@ -17,6 +17,7 @@ keep(dark, white, chrome, counterTop, water, glassM, trunk, screenM, frameM);
 const S: Record<string, B> = {
   box: (w, d, h, m) => [bx(w, h, d, m)],
   slab: (w, d, h, m) => [bx(w, h, d, m)],
+  mulchBed: (w, d, h, _m, col) => [bx(w, h, d, mulchMat(col || '#6b4a32'))],
   baseCab: (w, d, h, m) => [bx(w, i(4), d - i(3), dark, 0, 0, -i(1.5)), bx(w, h - i(5.5), d, m, 0, i(4)), bx(w + i(1), i(1.5), d + i(1), counterTop, 0, h - i(1.5), i(0.5)), bx(w * 0.9, i(0.3), i(0.6), dark, 0, h - i(8), d / 2)],
   sinkCab: (w, d, h, m) => [...S.baseCab(w, d, h, m, ''), bx(w * 0.6, i(0.4), d * 0.55, chrome, 0, h + 0.001, 0), cyl(i(0.6), i(12), chrome, 0, h, -d * 0.35)],
   upperCab: (w, d, h, m) => [bx(w, h, d, m), bx(i(0.6), h * 0.3, i(0.6), dark, w * 0.05, h * 0.05, d / 2)],
@@ -73,7 +74,7 @@ const S: Record<string, B> = {
   mailbox: (w, d, h, m) => [bx(i(4), h - i(8), i(4), mat('#f2f2f2')), bx(w, i(8), d, m, 0, h - i(8))],
   postLight: (w, d, h, m) => [cyl(i(1.5), h - i(14), m), bx(w, i(14), d, glow('#fff3c4', '#ffe9a0', 0.6), 0, h - i(14))],
   car: (w, d, h, m) => [bx(w, h * 0.5, d, m, 0, i(8)), bx(w * 0.9, h * 0.4, d * 0.5, glassM, 0, h * 0.5 + i(8) - i(8), -d * 0.05), ...[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([a, b]) => cyl(i(13), i(8), dark, a * w * 0.42, i(13) - i(4), b * d * 0.32).rotateZ(Math.PI / 2))],
-  palm: (w, d, h) => { const out: THREE.Object3D[] = [cyl(i(6), h * 0.9, trunk, 0, 0, 0, 10, i(9))]; const fr = mat('#5f8f3e', 0.8); for (let k = 0; k < 9; k++) { const g = new THREE.Group(); const leaf = new THREE.Mesh(new THREE.ConeGeometry(i(10), w / 2, 4), fr); leaf.rotation.z = -Math.PI / 2; leaf.position.x = w / 4; leaf.scale.set(1, 1, 0.25); g.add(leaf); g.rotation.set(0, k * Math.PI * 2 / 9, -0.35); g.position.y = h * 0.9; out.push(g); } return out; },
+  palm: (w, d, h) => { const out: THREE.Object3D[] = [cyl(i(6), h * 0.88, trunk, 0, 0, 0, 10, i(9))]; fronds(out, 11, w * 0.52, h * 0.88, '#5f8f3e', -0.25, i(9)); return out; },
   tree: (w, d, h, m) => [cyl(i(6), h * 0.45, trunk, 0, 0, 0, 10, i(8)), (() => { const s = sph(0.5, m); s.scale.set(w, h * 0.6, d); s.position.y = h * 0.68; return s; })()],
   shrub: (w, d, h, m) => [(() => { const s = sph(0.5, m); s.scale.set(w, h, d); s.position.y = h * 0.5; return s; })()],
 };
@@ -99,7 +100,18 @@ const SINK = { w: i(30), d: i(17) };
 /** Under-mount sink bowl (sits in a countertop cut-out) + faucet. flat = a drop-in plate on a solid top. */
 const sinkTop = (cx: number, cz: number, h: number, w = SINK.w, flat = false): THREE.Object3D[] => { const st = mat('#9aa0a6', 0.25, 0.8); const dd = SINK.d, dp = i(8); const bowl = flat ? [bx(w, i(0.6), i(18), st, cx, h - i(0.4), cz)] : [bx(w, i(0.4), dd, st, cx, h - i(1.5) - dp, cz), bx(w, dp, i(0.4), st, cx, h - i(1.5) - dp, cz - dd / 2), bx(w, dp, i(0.4), st, cx, h - i(1.5) - dp, cz + dd / 2), bx(i(0.4), dp, dd, st, cx - w / 2, h - i(1.5) - dp, cz), bx(i(0.4), dp, dd, st, cx + w / 2, h - i(1.5) - dp, cz), bx(i(0.4), dp - i(1), dd, st, cx, h - i(1.5) - dp, cz)];
   return [...bowl, (() => { const p = cyl(i(0.7), i(14), chrome, cx, h, cz - i(11)); return p; })(), bx(i(1), i(1), i(8), chrome, cx, h + i(13), cz - i(7))]; };
-const fronds = (out: THREE.Object3D[], n: number, len: number, y: number, col: string, droop = -0.35, wid = i(10)) => { const fr = mat(col, 0.8); for (let k = 0; k < n; k++) { const g = new THREE.Group(); const leaf = new THREE.Mesh(new THREE.ConeGeometry(wid, len, 4), fr); leaf.rotation.z = -Math.PI / 2; leaf.position.x = len / 2; leaf.scale.set(1, 1, 0.25); g.add(leaf); g.rotation.set(0, k * Math.PI * 2 / n + (k % 2) * 0.2, droop + (k % 3) * 0.12); g.position.y = y; out.push(g); } };
+const fronds = (out: THREE.Object3D[], n: number, len: number, y: number, col: string, droop = -0.35, wid = i(10)) => {
+  const m1 = mat(col, 0.78), m2 = mat(lighten(col, 0.14), 0.74);
+  for (let k = 0; k < n; k++) {
+    const tier = k % 3; const g = new THREE.Group();
+    const l1 = len * 0.56, l2 = len * 0.52;
+    const s1 = new THREE.Mesh(new THREE.ConeGeometry(wid * 0.9, l1, 4), m1); s1.rotation.z = -Math.PI / 2; s1.position.x = l1 * 0.5; s1.scale.set(1, 1, 0.18);
+    const tip = new THREE.Group(); tip.position.x = l1 * 0.9; tip.rotation.z = -0.45 - tier * 0.08;
+    const s2 = new THREE.Mesh(new THREE.ConeGeometry(wid * 0.78, l2, 4), m2); s2.rotation.z = -Math.PI / 2; s2.position.x = l2 * 0.5; s2.scale.set(1, 1, 0.16);
+    tip.add(s2); g.add(s1, tip);
+    g.rotation.set(0, k * Math.PI * 2 / n + (tier * 0.11), droop + 0.22 + tier * 0.16); g.position.y = y + tier * i(2); out.push(g);
+  }
+};
 const blob = (r: number, m: THREE.Material, x: number, y: number, z: number, sx = 1, sy = 1, sz = 1) => { const s = sph(r, m, x, y, z); s.scale.set(sx, sy, sz); return s; };
 const rnd = (k: number) => { const v = Math.sin(k * 127.1 + 311.7) * 43758.5453; return v - Math.floor(v); };
 const gl = (c = '#fff1b8', k = 1.2) => glow(c, c, k);
@@ -160,7 +172,8 @@ const S2: Record<string, BX> = {
   glulam: (w, d, h, m) => { const out: THREE.Object3D[] = [bx(w, h, d, m)]; for (let k = 1; k < 8; k++) out.push(bx(w, i(0.1), d + i(0.05), mat('#a87a48'), 0, h * k / 8)); return out; },
   steelBeam: (w, d, h, m) => [bx(w, i(0.5), d, m), bx(w, i(0.5), d, m, 0, h - i(0.5)), bx(w, h, i(0.3), m)],
   pool: (w, d, h, m, _c, x) => { const ol = poolOutline(x.shape || 'rect', w, d); const cop = offsetOutline(ol, i(12)); const wm = mat(x.water || '#58b7e6', 0.08, 0, 0.88);
-    const out: THREE.Object3D[] = [shapeMesh(cop, [ol], i(2), mat('#e8e0d0', 0.9)), shapeMesh(ol, [], 0, wm, i(1)), (() => { const fl = shapeMesh(ol, [], 0, mat('#7cc3dc', 0.6), i(0.3)); ((fl as THREE.Mesh).material as THREE.Material).userData.poolFloor = true; return fl; })()];
+    const tileBand = offsetOutline(ol, i(1.2));
+    const out: THREE.Object3D[] = [shapeMesh(cop, [ol], i(2.6), mat('#f2ede4', 0.88)), shapeMesh(tileBand, [ol], i(1.9), mat('#1b587a', 0.25), i(0.45)), shapeMesh(ol, [], 0, wm, i(1.2)), (() => { const fl = shapeMesh(ol, [], 0, mat('#69bad8', 0.55), i(0.35)); ((fl as THREE.Mesh).material as THREE.Material).userData.poolFloor = true; return fl; })()];
     if (x.deck > 0.05) out.push(shapeMesh(offsetOutline(cop, x.deck), [cop], i(1.5), mat(x.deckColor || '#d8c4a2', 0.95)));
     if (x.spa) { const r = Math.min(w, d) * 0.22; const sp = S.spa(r * 2, r * 2, i(14), m, ''); sp.forEach(o => { o.position.z += -d / 2 - r * 0.6; out.push(o); }); } return out; },
   spaSq: (w, d, h, m, _c, x) => [bx(w, h, d, mat('#e8e0d0', 0.9)), bx(w - i(12), i(0.5), d - i(12), mat(x.water || '#58b7e6', 0.08, 0, 0.88), 0, h)],
@@ -228,6 +241,15 @@ const S2: Record<string, BX> = {
 // ---------- real retaining walls: block courses in running bond, dry-stacked stone, timber sleepers, tiers and curves ----------
 const RBASE = (import.meta as any).env?.BASE_URL || '/'; const rtl = new THREE.TextureLoader(); const rtex = new Map<string, THREE.Texture>();
 const pbrTex = (name: string, kind: 'c' | 'n', rep: number) => { const k = name + kind + rep; let t = rtex.get(k); if (!t) { t = rtl.load(`${RBASE}pbr/${name}_${kind}.jpg`); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rep, rep); if (kind === 'c') t.colorSpace = THREE.SRGBColorSpace; rtex.set(k, t); } return t; };
+const mulchCache = new Map<string, THREE.MeshStandardMaterial>();
+function mulchMat(col: string) {
+  let m = mulchCache.get(col); if (m) return m;
+  const N = 256, cv = document.createElement('canvas'); cv.width = cv.height = N; const g = cv.getContext('2d')!;
+  g.fillStyle = col; g.fillRect(0, 0, N, N); let s = 42; const rnd2 = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  for (let k = 0; k < 1800; k++) { g.fillStyle = rnd2() > 0.45 ? 'rgba(220,175,130,0.22)' : 'rgba(28,16,8,0.32)'; g.save(); g.translate(rnd2() * N, rnd2() * N); g.rotate(rnd2() * 6.28); g.fillRect(-4, -1.5, 5 + rnd2() * 7, 2 + rnd2() * 2); g.restore(); }
+  const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(3, 3); t.colorSpace = THREE.SRGBColorSpace; t.userData.keep = true;
+  m = new THREE.MeshStandardMaterial({ map: t, roughness: 0.98 }); m.userData.keep = true; mulchCache.set(col, m); return m;
+}
 const rmats = new Map<string, THREE.MeshStandardMaterial>();
 const rmat = (col: string, tex: '' | 'rock' | 'wood', rough = 0.9) => { const k = col + tex; let m = rmats.get(k); if (!m) { m = new THREE.MeshStandardMaterial({ color: col, roughness: rough, ...(tex ? { map: pbrTex(tex, 'c', tex === 'wood' ? 0.6 : 0.8), normalMap: pbrTex(tex, 'n', tex === 'wood' ? 0.6 : 0.8) } : {}) }); m.userData.keep = true; rmats.set(k, m); } return m; };
 const unitBox = new THREE.BoxGeometry(1, 1, 1); unitBox.translate(0, 0.5, 0); (unitBox as any).userData = { keep: true };
@@ -249,7 +271,7 @@ const RET: Record<string, BX> = {
   retTier: (w, d, h, _m, col) => { const t = Math.min(i(12), d * 0.34); return [...blockWall(w, t, h * 0.5, col, d / 2 - t / 2, 0, 3), ...blockWall(w, t, h, col, -d / 2 + t / 2, 0, 7), bx(w - i(2), h * 0.45, d - 2 * t, mat('#5b4433', 1), 0, 0, 0), ...Array.from({ length: Math.max(2, Math.round(w / f(3))) }, (_, k, a = Math.max(2, Math.round(w / f(3)))) => blob(i(7), leafM('#5f8f45'), -w / 2 + w * (k + 0.5) / a, h * 0.5, 0, 1.2, 0.8, 1))]; },
   retStone: (w, d, h, _m, col) => { const L: Blk[] = []; let y = 0, r = 0; while (y < h - i(1.5) && r < 40) { const ch = Math.min(h - y, i(5) + rnd(r * 7.3) * i(4)); let x = -w / 2; let k = 0; while (x < w / 2 - i(2) && k < 200) { const len = Math.min(w / 2 - x, i(10) + rnd(r * 13 + k * 3.1) * i(14)); const jz = (rnd(r * 5 + k * 11) - 0.5) * i(1.5);
       L.push({ x: x + len / 2, y, z: jz - r * i(0.4), w: len - i(0.4), h: ch - i(0.4), d: d * (0.85 + 0.15 * rnd(r + k * 17)), ry: (rnd(r * 3 + k) - 0.5) * 0.06, tint: 0.78 + 0.3 * rnd(r * 19 + k * 7) }); x += len; k++; } y += ch; r++; }
-    return [bx(w - i(2), h * 0.95, d * 0.6, rmat('#3f3b35', ''), 0, 0, -d * 0.1), blocks(L, rmat(col, 'rock', 1))]; },
+    return [bx(w - i(2), h * 0.95, d * 0.6, rmat('#7a7266', ''), 0, 0, -d * 0.1), blocks(L, rmat(col || '#9a9080', 'rock', 0.95))]; },
   retTimber: (w, d, h, _m, col) => { const s = i(5.5), n = Math.max(1, Math.round(h / s)), sh = h / n; const L: Blk[] = []; const seg = f(8);
     for (let r = 0; r < n; r++) { const off = r % 2 ? seg / 2 : 0; for (let x0 = -w / 2 - off; x0 < w / 2; x0 += seg) { const a = Math.max(x0, -w / 2), b = Math.min(x0 + seg, w / 2); if (b - a < i(2)) continue; L.push({ x: (a + b) / 2, y: r * sh, z: d / 2 - Math.min(d, s) / 2 - r * i(0.3), w: b - a - i(0.25), h: sh - i(0.25), d: Math.min(d, s), tint: 0.85 + 0.2 * rnd(r * 11 + x0) }); } }
     return [blocks(L, rmat(col, 'wood', 0.85)), ...Array.from({ length: Math.max(2, Math.round(w / f(4)) + 1) }, (_, k, a = Math.max(2, Math.round(w / f(4)) + 1)) => bx(i(4), h + i(2), i(4), mat('#4b3a2a', 0.9), -w / 2 + i(3) + (w - i(6)) * k / (a - 1), 0, d / 2 + i(2)))]; },

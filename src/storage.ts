@@ -25,6 +25,7 @@ function tx<T>(storeName: string, mode: IDBTransactionMode, fn: (s: IDBObjectSto
 export interface ProjectMeta { id: string; name: string; updated: number; thumb?: string; client?: string }
 
 export async function saveProject(p: Project, thumb?: string) {
+  if (store.readOnly) return;
   const rec = { id: p.id, name: p.name, client: p.client, updated: p.updated, thumb, json: JSON.stringify(p) };
   await tx('projects', 'readwrite', s => s.put(rec));
   // persist assets referenced
@@ -58,10 +59,21 @@ export async function exportProjectJSON(p: Project): Promise<Blob> {
   for (const id of assetIds(p)) { const b = store.assets.get(id); if (b) assets[id] = await blobToDataURL(b); }
   return new Blob([JSON.stringify({ app: 'primus3d', format: 1, project: p, assets })], { type: 'application/json' });
 }
+function isFin(n: any) { return typeof n === 'number' && Number.isFinite(n); }
+export function validateProjectData(raw: any): string | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'Not a Primus 3D project file';
+  for (const k of ['walls', 'openings', 'rooms', 'objects'] as const) if (!Array.isArray(raw[k])) return `Missing ${k} list`;
+  for (const w of raw.walls) if (!w || typeof w !== 'object' || !w.a || !w.b || !isFin(w.a.x) || !isFin(w.a.y) || !isFin(w.b.x) || !isFin(w.b.y)) return 'Invalid wall coordinates';
+  for (const r of raw.rooms) if (!r || typeof r !== 'object' || !Array.isArray(r.pts) || !r.pts.every((q: any) => q && isFin(q.x) && isFin(q.y))) return 'Invalid room outline';
+  for (const o of raw.objects) if (!o || typeof o !== 'object' || !isFin(o.x) || !isFin(o.y) || !isFin(o.w) || !isFin(o.d) || !isFin(o.h)) return 'Invalid object dimensions';
+  return null;
+}
 export async function importProjectJSON(text: string): Promise<Project> {
-  const j = JSON.parse(text);
-  const p = migrate(j.project || j);
-  if (j.assets) for (const [id, url] of Object.entries<string>(j.assets)) { const r = await fetch(url); store.assets.set(id, await r.blob()); }
+  let j: any; try { j = JSON.parse(text); } catch { throw new Error('File is not valid JSON'); }
+  const raw = j && typeof j === 'object' && j.project ? j.project : j;
+  const err = validateProjectData(raw); if (err) throw new Error(err);
+  const p = migrate(raw);
+  if (j.assets && typeof j.assets === 'object') for (const [id, url] of Object.entries<string>(j.assets)) { if (typeof url !== 'string') continue; const r = await fetch(url); store.assets.set(id, await r.blob()); }
   return p;
 }
 export async function requestPersist() { try { await (navigator as any).storage?.persist?.(); } catch { /* ignore */ } }

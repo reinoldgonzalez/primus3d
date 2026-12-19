@@ -4,6 +4,8 @@ import * as THREE from 'three';
 import { store, Project, Room, Wall, polyArea, polyPerimeter, polyCentroid, pointInPoly, projectOnSeg, roomOutline, wallLen, FLOORS, uid } from './model';
 import { findEnclosure } from './plan';
 import { getBiz } from './share';
+import { netOf } from './layers';
+import { takeoff, money2 } from './takeoff';
 import { h, toast, modal } from './ui';
 import { fmtLen, fmtArea, parseLen, getUnits } from './units';
 import { elevData, drawElevation, insideSide, elevWalls } from './elevation';
@@ -34,7 +36,7 @@ export function openElevation(wallId?: string) {
 // ---------- 🔢 Measure room by numbers ----------
 export function roomWizard(center: { x: number; y: number }, done: () => void) {
   const sides: { len: number; turn: number }[] = []; let turn = 90;
-  const inp = h('input', { class: 'inp', id: 'rwlen', placeholder: 'Side length e.g. 12 6, 12-6 or 12.5', inputmode: 'decimal', autocomplete: 'off', enterkeyhint: 'next' }) as HTMLInputElement;
+  const inp = h('input', { class: 'inp', id: 'rwlen', placeholder: 'Side length e.g. 12 6, 12-6 or 12.5', inputmode: 'text', autocomplete: 'off', enterkeyhint: 'next' }) as HTMLInputElement;
   const list = h('div', { class: 'rwlist' }); const turns = h('div', { class: 'pchips', 'aria-label': 'Turn' });
   const drawTurns = () => { turns.innerHTML = ''; for (const [v, l] of [[90, '↱ 90° right'], [-90, '↰ 90° left'], [45, '45° right'], [-45, '45° left']] as [number, string][]) turns.append(h('button', { class: 'chip' + (turn === v ? ' on' : ''), onclick: () => { turn = v; drawTurns(); } }, l)); };
   const pts = () => { const out = [{ x: 0, y: 0 }]; let a = 0; for (const s of sides) { const p = out[out.length - 1]; out.push({ x: p.x + Math.cos(a) * s.len, y: p.y + Math.sin(a) * s.len }); a += s.turn * Math.PI / 180; } return out; };
@@ -82,20 +84,27 @@ export function applyResize(id: string, W: number, L: number) { let ok = false; 
   ok = true; }); if (ok) toast(`Room is now ${fmtLen(W, { short: true })} × ${fmtLen(L, { short: true })}`); return ok; }
 
 // ---------- 🆚 Same-camera Option A / B ----------
-let optA: { img: string; pos: THREE.Vector3; tgt: THREE.Vector3; fov: number } | null = null;
+let optA: { img: string; pos: THREE.Vector3; tgt: THREE.Vector3; fov: number; total: number } | null = null;
 export const resetOptionA = () => { optA = null; };
-export function compareAB(v: View3D, makePdf: (a: string, b: string) => void, onChange: () => void = () => {}) {
-  if (!optA) { optA = { img: v.screenshot(), pos: v.camera.position.clone(), tgt: v.controls.target.clone(), fov: v.camera.fov }; toast('📸 Option A saved. Change finishes / items / style, then tap 🆚 Compare again.', 4500); return 'saved'; }
-  v.camera.position.copy(optA.pos); v.controls.target.copy(optA.tgt); v.camera.fov = optA.fov; v.camera.updateProjectionMatrix(); v.controls.update(); const B = v.screenshot(); const A = optA.img;
+export function compareAB(v: View3D, makePdf: (a: string, b: string, meta?: { totalA: number; totalB: number }) => void, onChange: () => void = () => {}) {
+  if (!optA) { optA = { img: v.screenshot('image/jpeg', 0.85), pos: v.camera.position.clone(), tgt: v.controls.target.clone(), fov: v.camera.fov, total: takeoff().total }; toast('📸 Option A saved. Change finishes / items / style, then tap 🆚 Compare again.', 4500); return 'saved'; }
+  v.camera.position.copy(optA.pos); v.controls.target.copy(optA.tgt); v.camera.fov = optA.fov; v.camera.updateProjectionMatrix(); v.controls.update(); const B = v.screenshot('image/jpeg', 0.85); const A = optA.img; const meta = { totalA: optA.total, totalB: takeoff().total };
   document.getElementById('compare')?.remove(); const rng = h('input', { type: 'range', min: '0', max: '100', value: '50', 'aria-label': 'Before / after' }) as HTMLInputElement;
   const bImg = h('img', { src: B, alt: 'Option B' }); const aWrap = h('div', { class: 'cmpA' }, h('img', { src: A, alt: 'Option A' })); const lbl = h('div', { class: 'cmpL' }, h('span', {}, 'A'), h('span', {}, 'B'));
-  const box = h('div', { id: 'compare' }, h('div', { class: 'cmpview' }, bImg, aWrap, h('div', { class: 'cmpbar' }), lbl), h('div', { class: 'cmpctl' }, rng, h('button', { class: 'chip', onclick: () => makePdf(A, B) }, '📄 PDF page'), h('button', { class: 'chip', onclick: () => { optA = null; box.remove(); onChange(); toast('Tap 🆚 Compare to save a new Option A'); } }, '↺ New A'), h('button', { class: 'btn', 'aria-label': 'Close compare', onclick: () => { optA = null; box.remove(); onChange(); } }, '✕')));
+  const box = h('div', { id: 'compare' }, h('div', { class: 'cmpview' }, bImg, aWrap, h('div', { class: 'cmpbar' }), lbl), h('div', { class: 'cmpctl' }, rng, h('button', { class: 'chip', onclick: () => makePdf(A, B, meta) }, '📄 PDF page'), h('button', { class: 'chip', onclick: () => { optA = null; box.remove(); onChange(); toast('Tap 🆚 Compare to save a new Option A'); } }, '↺ New A'), h('button', { class: 'btn', 'aria-label': 'Close compare', onclick: () => { optA = null; box.remove(); onChange(); } }, '✕')));
   const set = () => { box.style.setProperty('--cut', rng.value + '%'); }; rng.addEventListener('input', set); set(); document.querySelector('#stage')!.append(box); return 'shown';
 }
 export const hasOptionA = () => !!optA;
-export async function comparePDF(A: string, B: string, name: string) { const { jsPDF } = await import('jspdf'); const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'letter' }); const PW = doc.internal.pageSize.getWidth(), PH = doc.internal.pageSize.getHeight();
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(16); doc.text(`${name || 'Project'} — Option A vs Option B`, 36, 40); const im = await new Promise<HTMLImageElement>(r => { const i = new Image(); i.onload = () => r(i); i.src = A; }); const bw = (PW - 90) / 2, bh = PH - 140; const sc = Math.min(bw / im.width, bh / im.height); const w = im.width * sc, hh = im.height * sc; const ox = (PW - (2 * w + 18)) / 2;
-  doc.addImage(A, 'PNG', ox, 60, w, hh); doc.addImage(B, 'PNG', ox + w + 18, 60, w, hh); doc.setFontSize(12); doc.text('Option A', ox, 78 + hh); doc.text('Option B', ox + w + 18, 78 + hh); doc.setFontSize(8); doc.setFont('helvetica', 'normal'); doc.text('Same camera, same lighting. Prepared with Primus 3D.', 36, PH - 24); return doc.output('blob'); }
+export async function comparePDF(A: string, B: string, name: string, meta?: { totalA?: number; totalB?: number; client?: string }) { const { jsPDF } = await import('jspdf'); const doc: any = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'letter' }); const PW = doc.internal.pageSize.getWidth(), PH = doc.internal.pageSize.getHeight();
+  const fmtA = A.startsWith('data:image/jpeg') ? 'JPEG' : 'PNG', fmtB = B.startsWith('data:image/jpeg') ? 'JPEG' : 'PNG';
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(16); doc.text(`${name || 'Project'} — Option A vs Option B`, 36, 36);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); doc.setTextColor(90); doc.text([meta?.client ? `Client: ${meta.client}` : '', `Date: ${new Date().toLocaleDateString()}`].filter(Boolean).join('   ·   '), 36, 52); doc.setTextColor(0);
+  const im = await new Promise<HTMLImageElement>(r => { const i = new Image(); i.onload = () => r(i); i.src = A; }); const bw = (PW - 90) / 2, bh = PH - 155; const sc = Math.min(bw / im.width, bh / im.height); const w = im.width * sc, hh = im.height * sc; const ox = (PW - (2 * w + 18)) / 2;
+  doc.addImage(A, fmtA, ox, 64, w, hh); doc.addImage(B, fmtB, ox + w + 18, 64, w, hh);
+  const tA = meta?.totalA ?? 0, tB = meta?.totalB ?? 0, hasPrice = tA > 0 || tB > 0;
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.text(hasPrice ? `Option A — ${money2(tA)}` : 'Option A', ox, 82 + hh); doc.text(hasPrice ? `Option B — ${money2(tB)}` : 'Option B', ox + w + 18, 82 + hh);
+  if (hasPrice) { const d = tB - tA; doc.setFontSize(10.5); doc.setTextColor(40); doc.text(`Difference (B vs A): ${d >= 0 ? '+' : '-'}${money2(Math.abs(d))}`, ox, 99 + hh); doc.setTextColor(0); }
+  doc.setFontSize(8); doc.setFont('helvetica', 'normal'); doc.text('Same camera, same lighting. Prepared with Primus 3D.', 36, PH - 24); return doc.output('blob'); }
 
 // ---------- CSV / GLB / OBJ ----------
 const q = (v: any) => { const s = String(v ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
@@ -104,7 +113,7 @@ export function faceLabel(w: Wall, side: 'in' | 'out') { const k = side === 'in'
 export function projectCSV(P: Project, lines: { label: string; qty: number; unit: string; price: number; total: number }[]) {
   const met = (P.units || getUnits()) === 'metric'; const LU = met ? 'm' : 'ft', AU = met ? 'm²' : 'sq ft', len = (m: number) => (met ? m : m * 3.28084).toFixed(2), area = (m2: number) => (met ? m2 : m2 * 10.7639).toFixed(1), sm = (m: number) => met ? (m * 100).toFixed(1) : (m / 0.0254).toFixed(1); const SU = met ? 'cm' : 'in';
   const rows: any[][] = [['Room schedule'], ['Room', 'Floor', `Area (${AU})`, `Perimeter (${LU})`, 'Outdoor']];
-  for (const r of P.rooms) rows.push([r.name, FLOORS[r.floor]?.label || r.floor, area(polyArea(roomOutline(r))), len(polyPerimeter(r.pts)), r.outdoor ? 'yes' : '']);
+  const NET = netOf(P); for (const r of P.rooms) { const A = (r.outdoor ? NET.get(r.id)?.area : undefined) ?? polyArea(roomOutline(r)); rows.push([r.name, FLOORS[r.floor]?.label || r.floor, area(A), len(polyPerimeter(r.pts)), r.outdoor ? 'yes' : '']); }
   rows.push([], ['Openings'], ['Kind', `Width (${SU})`, `Height (${SU})`, `Sill (${SU})`, 'Wall']); for (const o of P.openings) rows.push([o.kind, sm(o.width), sm(o.height), sm(o.sill), 'Wall ' + (P.walls.findIndex(w => w.id === o.wallId) + 1)]);
   rows.push([], ['Walls & finishes'], ['Wall', `Length (${LU})`, `Height (${LU})`, 'Inside finish', 'Outside finish']); P.walls.forEach((w, i) => rows.push(['Wall ' + (i + 1), len(wallLen(w)), len(w.height), faceLabel(w, 'in'), faceLabel(w, 'out')]));
   rows.push([], ['Takeoff'], ['Item', 'Qty', 'Unit', 'Unit price', 'Total']); for (const l of lines) rows.push([l.label, l.qty, l.unit, l.price ? l.price.toFixed(2) : '', l.total ? l.total.toFixed(2) : '']);
@@ -121,7 +130,7 @@ export async function export3D(v: View3D, kind: 'glb' | 'obj'): Promise<Blob> {
 export function addFinishAndElevations(doc: any, P: Project, maxElev = 4) {
   const PW = doc.internal.pageSize.getWidth(), PH = doc.internal.pageSize.getHeight(); doc.addPage(); doc.setTextColor(0); doc.setFont('helvetica', 'bold'); doc.setFontSize(16); doc.text('Finish schedule', 36, 40);
   doc.setFontSize(10); let y = 66; doc.text('Room', 36, y); doc.text('Floor', 220, y); doc.text('Area', 420, y); doc.setFont('helvetica', 'normal');
-  for (const r of P.rooms) { y += 15; if (y > PH - 50) { doc.addPage(); y = 40; } doc.text(r.name, 36, y); doc.text(PATTERNS[r.floor]?.label || FLOORS[r.floor]?.label || r.floor, 220, y); doc.text(fmtArea(polyArea(roomOutline(r))), 420, y); }
+  const NET = netOf(P); for (const r of P.rooms) { y += 15; if (y > PH - 50) { doc.addPage(); y = 40; } const A = (r.outdoor ? NET.get(r.id)?.area : undefined) ?? polyArea(roomOutline(r)); doc.text(r.name, 36, y); doc.text(PATTERNS[r.floor]?.label || FLOORS[r.floor]?.label || r.floor, 220, y); doc.text(fmtArea(A), 420, y); }
   y += 26; doc.setFont('helvetica', 'bold'); doc.text('Wall', 36, y); doc.text('Inside face', 160, y); doc.text('Outside face', 360, y); doc.text('Length', 560, y); doc.setFont('helvetica', 'normal');
   const plain: number[] = []; P.walls.forEach((w, i) => { const fi = faceLabel(w, 'in'), fo = faceLabel(w, 'out'); if (fi === 'Paint (default)' && fo === 'Paint (default)') { plain.push(i + 1); return; } y += 14; if (y > PH - 50) { doc.addPage(); y = 40; } doc.text('Wall ' + (i + 1), 36, y); doc.text(fi, 160, y); doc.text(fo, 360, y); doc.text(fmtLen(wallLen(w), { short: true }), 560, y); });
   if (plain.length) { y += 14; if (y > PH - 50) { doc.addPage(); y = 40; } doc.setTextColor(110); doc.text(`${plain.length === P.walls.length ? 'All' : 'Other'} walls (${plain.length}): paint, default color both faces`, 36, y); doc.setTextColor(0); }

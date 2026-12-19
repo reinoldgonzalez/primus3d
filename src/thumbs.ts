@@ -9,7 +9,7 @@ const queue: { key: string; img: HTMLImageElement }[] = []; let busy = false;
 let io: IntersectionObserver | null = null;
 // faster thumbnails: one reused scene, async WebP blobs instead of PNG data URLs, a persistent Cache Storage copy (instant on the next visit),
 // time-sliced drawing, and idle pre-drawing of the rest of the open list so scrolling finds them ready.
-const CACHE = 'p3d-thumbs-1'; const store: Promise<Cache | null> = (typeof caches !== 'undefined' ? caches.open(CACHE).catch(() => null) : Promise.resolve(null));
+const CACHE = 'p3d-thumbs-2'; const store: Promise<Cache | null> = (typeof caches !== 'undefined' ? caches.open(CACHE).catch(() => null) : Promise.resolve(null));
 const later = new Set<string>(); let idleOn = false;
 function sig(key: string) { const it: any = CAT_BY_KEY[key] || OPENING_BY_KEY[key]; const s = JSON.stringify(it ? [it.shape, it.w, it.d, it.h, it.color, it.finish, it.mset, it.init, it.width, it.height, it.sill, it.style, it.kind] : key); let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); }
 const reqFor = (key: string) => new Request(`${location.origin}/__p3d_thumb/${encodeURIComponent(key)}-${sig(key)}`);
@@ -34,17 +34,27 @@ export function modelFor(key: string): THREE.Object3D | null {
 
 let SC: { sc: THREE.Scene; cam: THREE.PerspectiveCamera } | null = null;
 function scene() { if (SC) return SC; const sc = new THREE.Scene();
-  sc.add(new THREE.HemisphereLight('#ffffff', '#8a8478', 1.6)); const dl = new THREE.DirectionalLight('#ffffff', 2.2); dl.position.set(3, 6, 4); sc.add(dl); const dl2 = new THREE.DirectionalLight('#dde6ff', 0.6); dl2.position.set(-4, 2, -3); sc.add(dl2);
+  const bg = document.createElement('canvas'); bg.width = 4; bg.height = 128; const g = bg.getContext('2d')!; const gr = g.createLinearGradient(0, 0, 0, 128); gr.addColorStop(0, '#eef1f5'); gr.addColorStop(1, '#dde2e8'); g.fillStyle = gr; g.fillRect(0, 0, 4, 128);
+  const bt = new THREE.CanvasTexture(bg); bt.colorSpace = THREE.SRGBColorSpace; sc.background = bt;
+  sc.add(new THREE.HemisphereLight('#ffffff', '#9a9488', 1.8)); const dl = new THREE.DirectionalLight('#fffdf8', 2.8); dl.position.set(3, 6, 4); sc.add(dl); const dl2 = new THREE.DirectionalLight('#dde6ff', 0.85); dl2.position.set(-4, 2, -3); sc.add(dl2);
   return (SC = { sc, cam: new THREE.PerspectiveCamera(30, 1, 0.01, 100) }); }
 /** Render one item into the shared canvas. Returns false when there is nothing to draw. */
 function drawTo(key: string): boolean {
   const r = renderer(); if (!r) return false; const { sc, cam } = scene();
   const m = modelFor(key); if (!m) return false; sc.add(m); const box = new THREE.Box3().setFromObject(m); if (box.isEmpty()) { sc.remove(m); return false; }
   const c = box.getCenter(new THREE.Vector3()), s = box.getSize(new THREE.Vector3()); const rad = Math.max(0.05, s.length() / 2);
-  const op = !CAT_BY_KEY[key]; const flat = !op && s.y < 0.25 * Math.max(s.x, s.z);
-  cam.near = rad / 50; cam.far = rad * 50; cam.updateProjectionMatrix(); const dir = op ? new THREE.Vector3(0.35, 0.12, 1) : flat ? new THREE.Vector3(0.7, 1.6, 1) : new THREE.Vector3(0.9, 0.62, 1.2);
-  dir.normalize(); const dist = rad / Math.sin((30 / 2) * Math.PI / 180) * 0.92; cam.position.copy(c).addScaledVector(dir, dist); cam.lookAt(c);
-  r.setClearColor(0x000000, 0); r.render(sc, cam); sc.remove(m); disposeTree(m); return true;
+  const it = CAT_BY_KEY[key]; const op = !it; const flat = !op && s.y < 0.25 * Math.max(s.x, s.z);
+  let tile: THREE.Mesh | null = null;
+  if (it?.ceiling && flat) { tile = new THREE.Mesh(new THREE.BoxGeometry(s.x * 1.12, 0.02, s.z * 1.12), new THREE.MeshStandardMaterial({ color: '#cfd5dc', roughness: 0.9 })); tile.position.set(c.x, box.max.y + 0.015, c.z); sc.add(tile); }
+  const restored: [any, any, any][] = [];
+  m.traverse((o: any) => { const mt = o.material; if (!o.isMesh || !mt || Array.isArray(mt)) return; if (mt.map && (!mt.map.image || !mt.map.image.width)) { restored.push([mt, mt.map, mt.normalMap]); mt.map = null; mt.normalMap = null; mt.needsUpdate = true; } });
+  cam.near = rad / 50; cam.far = rad * 50; cam.updateProjectionMatrix();
+  const dir = op ? new THREE.Vector3(0.35, 0.12, 1) : (it?.ceiling && flat) ? new THREE.Vector3(0.45, -1.5, 0.85) : flat ? new THREE.Vector3(0.7, 1.5, 1) : new THREE.Vector3(0.9, 0.62, 1.2);
+  dir.normalize(); const dist = rad / Math.sin((30 / 2) * Math.PI / 180) * 0.80; cam.position.copy(c).addScaledVector(dir, dist); cam.lookAt(c);
+  r.setClearColor(0xeef1f5, 1); r.render(sc, cam);
+  for (const [mt, mp, nm] of restored) { mt.map = mp; mt.normalMap = nm; mt.needsUpdate = true; }
+  if (tile) { sc.remove(tile); tile.geometry.dispose(); (tile.material as THREE.Material).dispose(); }
+  sc.remove(m); disposeTree(m); return true;
 }
 /** Big, sharp render for the preview card (2x the card size). */
 export function drawBig(key: string, px = 480): string { const r = renderer(); if (!r) return ''; r.setSize(px, px, false); let u = ''; try { if (drawTo(key)) u = r.domElement.toDataURL('image/png'); } finally { r.setSize(SZ, SZ, false); } return u; }

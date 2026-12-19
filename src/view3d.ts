@@ -40,6 +40,8 @@ export class View3D {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2)); this.renderer.localClippingEnabled = true;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     host.appendChild(this.renderer.domElement); this.renderer.domElement.style.touchAction = 'none';
+    this.renderer.domElement.addEventListener('webglcontextlost', e => { e.preventDefault(); }, false);
+    this.renderer.domElement.addEventListener('webglcontextrestored', () => { this.needsBuild = true; this.resize(); }, false);
     this.labels = new CSS2DRenderer(); this.labels.domElement.className = 'labels3d'; host.appendChild(this.labels.domElement);
     this.camera = new THREE.PerspectiveCamera(55, 1, 0.05, 2000); this.camera.position.set(8, 9, 12);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement); this.controls.enableDamping = true; this.controls.zoomToCursor = true; this.controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN }; this.controls.zoomSpeed = 1.2; this.controls.screenSpacePanning = true; this.controls.maxPolarAngle = Math.PI * 0.495;
@@ -91,7 +93,7 @@ export class View3D {
       else if (!cageLoading) { cageLoading = true; import('./cage3d').then(m => { cage3d = m; this.needsBuild = true; }); } }
     // automatic roof: always in Present (unless turned off), on demand in the 3D editor
     if (this.mode !== 'walk' && !this.lowWalls && !this.dollhouse && P.walls.length >= 3 && (this.presenting ? (P as any).roof?.show !== false : this.showRoof)) {
-      if (roof3d) { try { const g = roof3d.buildRoof(P); if (g) this.model.add(g); } catch (e) { console.warn('roof', e); } }
+      if (roof3d) { try { const g = roof3d.buildRoof(P); if (g) { g.userData.roof = true; this.model.add(g); } } catch (e) { console.warn('roof', e); } }
       else if (!roofLoading) { roofLoading = true; import('./roof3d').then(m => { roof3d = m; this.needsBuild = true; }); } }
     const NET = netOf(P);
     for (const r of P.rooms) {
@@ -364,7 +366,7 @@ export class View3D {
   tourPose(t: number) { const T = this.tour; if (!T) return; const c = T.curve; const L = c.getLength() || 1; const p = c.getPointAt(Math.min(1, t)); const q = c.getPointAt(Math.min(1, t + 1.2 / L)); this.camera.position.set(p.x, this.eyeH, p.z); if (q.distanceTo(p) > 0.05) { const want = Math.atan2(-(q.x - p.x), -(q.z - p.z)); let d = want - this.yaw; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; this.yaw += d * 0.12; } this.pitch = -0.04; this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ'); }
   startTour(pts: { x: number; y: number }[], speed = 1.0) { if (pts.length < 2) return 0; const curve = new THREE.CatmullRomCurve3(pts.map(q => new THREE.Vector3(q.x, this.eyeH, q.y)), false, 'centripetal'); const dur = Math.max(8, Math.min(60, curve.getLength() / speed)); this.glide = null; this.walkTarget = null; this.tour = { curve, t: 0, dur }; this.camera.position.set(pts[0].x, this.eyeH, pts[0].y); this.yaw = Math.atan2(-(pts[1].x - pts[0].x), -(pts[1].y - pts[0].y)); return dur; }
   /** Clean high-res PNG: rendered at 2x the output size and scaled down (supersampled), UI hidden. */
-  async snapshot(scale = 1.5): Promise<Blob> {
+  async snapshot(scale = 2, type = 'image/png', quality = 0.88): Promise<Blob> {
     if (this.needsBuild) this.build(); const R = this.renderer; const size = R.getSize(new THREE.Vector2()); const pr = R.getPixelRatio();
     const maxT = Math.min(4096, (R.capabilities as any).maxTextureSize || 4096); let ow = Math.round(size.x * scale), oh = Math.round(size.y * scale); const k0 = Math.min(1, 2560 / Math.max(ow, oh)); ow = Math.round(ow * k0); oh = Math.round(oh * k0);
     let ss = Math.min(2, maxT / Math.max(ow, oh)); ss = Math.min(ss, Math.sqrt(6e6 / (ow * oh))); ss = Math.max(1, ss); const W = Math.round(ow * ss), H = Math.round(oh * ss); // ≤ ~6 MP render: safe on iPhone
@@ -374,9 +376,13 @@ export class View3D {
       const c = out.getContext('2d')!; c.imageSmoothingEnabled = true; (c as any).imageSmoothingQuality = 'high'; c.drawImage(R.domElement, 0, 0, ow, oh);
     } finally { R.setPixelRatio(pr); R.setSize(size.x, size.y, false); this.camera.aspect = size.x / size.y; this.camera.updateProjectionMatrix(); this.sizeHook?.(size.x * pr, size.y * pr); this.handles.visible = hv; this.marks.visible = mv; this.grid.visible = gv; for (const [m, v] of em) m.emissiveIntensity = v; this.resize(); }
     // the screen is back to normal before the (slow) PNG encode
-    return await new Promise<Blob>((res, rej) => out.toBlob(b => b ? res(b) : rej(new Error('snapshot failed')), 'image/png'));
+    return await new Promise<Blob>((res, rej) => out.toBlob(b => b ? res(b) : rej(new Error('snapshot failed')), type, quality));
   }
-  screenshot(): string { if (this.needsBuild) this.build(); this.renderFrame(); return this.renderer.domElement.toDataURL('image/png'); }
+  async snapshotDataURL(scale = 2, type = 'image/jpeg', quality = 0.85): Promise<string> {
+    const b = await this.snapshot(scale, type, quality);
+    return await new Promise<string>((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result as string); r.onerror = rej; r.readAsDataURL(b); });
+  }
+  screenshot(type = 'image/png', quality = 0.88): string { if (this.needsBuild) this.build(); this.renderFrame(); return this.renderer.domElement.toDataURL(type, quality); }
 }
 
 function lbl(html: string, x: number, y: number, z: number, cls: string) { const d = document.createElement('div'); d.className = 'l3 ' + cls; d.innerHTML = html; const o = new CSS2DObject(d); o.position.set(x, y, z); return o; }

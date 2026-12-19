@@ -16,7 +16,7 @@ export function isPoolObj(o: Obj) { const sh = CAT_BY_KEY[o.kind]?.shape; return
 export function isSurfaceObj(o: Obj) {
   const it = CAT_BY_KEY[o.kind]; if (!it || o.hidden) return false; if (isPoolObj(o)) return true;
   if (!(o.h < 0.3) || /step|light/i.test(o.kind)) return false;
-  return it.shape === 'slab' || (it.cat === 'Decks & docks' && it.shape === 'deck');
+  return it.shape === 'slab' || it.shape === 'mulchBed' || (it.cat === 'Decks & docks' && it.shape === 'deck');
 }
 /** Raised decks / docks sit above the ground: they don't get cut themselves, but the lawn under them isn't sold twice. */
 export function isCutterObj(o: Obj) { const it = CAT_BY_KEY[o.kind]; return !!it && !o.hidden && !isSurfaceObj(o) && (it.cat === 'Decks & docks' && /^(deck|deckRail)$/.test(it.shape) || /ribbon|rock-bed/.test(o.kind)); }

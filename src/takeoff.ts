@@ -88,7 +88,7 @@ function liveTakeoff(P: Project) {
     else if (it && it.cat === 'Decks & docks' && /deck|dock/.test(o.kind)) { const mn = MATS[it.mset || '']?.[o.mat ?? 0]?.name; add('obj:' + o.kind + (o.mat ?? 0), o.name + (mn ? ` — ${mn}` : ''), A, 'sq ft'); }
     else if (it && ((it.cat === 'Fences & gates' && !/gate/i.test(o.kind)) || it.cat === 'Walls & edging')) { const mn = MATS[it.mset || '']?.[o.mat ?? 0]?.name; add('obj:' + o.kind + (o.mat ?? 0), o.name.replace(/\s*\d+'.*$/, '') + (mn ? ` — ${mn}` : ''), o.w / FT, 'lf'); }
     else if (o.kind === 'cage') { add('cage-lf', 'Screen cage perimeter', per, 'lf'); add('cage-sf', 'Screen cage area (walls + roof)', (per * FT * o.h + o.w * o.d) / SQFT, 'sq ft'); imperviousSf += 0; }
-    else if (it && it.shape === 'slab' && o.h < 0.15) { add('obj:' + o.kind, o.name, A, 'sq ft'); imperviousSf += A; }
+    else if (it && (it.shape === 'slab' || it.shape === 'mulchBed') && o.h < 0.15) { add('obj:' + o.kind, o.name, A, 'sq ft'); imperviousSf += A; }
     else if (it && ['fence', 'fenceRail', 'hedge'].includes(it.shape) || o.kind === 'hedge' || o.kind === 'seawall') add('obj:' + o.kind, o.name.replace(/\s*\d+'.*$/, ''), o.w / FT, 'lf');
     else { add('obj:' + o.name, o.name, 1, 'ea'); if (/^(pool|spa)/.test(o.kind)) imperviousSf += A;
       if (CAT_BY_KEY[o.kind]?.shape === 'pool') { const q: any = o; const k = q.shape === 'free' || (!q.shape && o.kind !== 'pool-rect') ? 0.85 : q.shape === 'kidney' ? 0.8 : q.shape === 'L' ? 0.75 : 1; const Lf = o.w / FT, Wf = o.d / FT; const avg = ((q.depth1 ?? 3.5 * FT) + (q.depth2 ?? 6 * FT)) / 2 / FT; const sf = Lf * Wf * k;

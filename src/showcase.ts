@@ -37,7 +37,7 @@ export async function revealClip(ctx: Ctx, seconds = 6) {
   catch (e: any) { resetReveal(ctx.v3); toast('Could not make the clip: ' + (e?.message || e)); return null; }
 }
 // ---------- snapshot ----------
-export async function snapshot(ctx: Ctx, save = true) { const b = await ctx.v3.snapshot(1.5); if (save) await shareOrDownload(b, ctx.base() + '-snapshot.png'); return b; }
+export async function snapshot(ctx: Ctx, save = true) { const b = await ctx.v3.snapshot(2); if (save) await shareOrDownload(b, ctx.base() + '-snapshot.png'); return b; }
 // ---------- styles ----------
 export async function stylePicker(ctx: Ctx) {
   const cur = (store.p as any).style?.key; const body = h('div', { class: 'stylegrid' });

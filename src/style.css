@@ -104,7 +104,7 @@ label.btn { display: inline-flex; align-items: center; justify-content: center; 
 .rbtxt { display: flex; flex-direction: column; gap: 3px; font-size: calc(14px * var(--ts, 1)); } .rbtxt small { color: var(--mut); } .rbtxt .warn { color: #c92a2a; font-weight: 700; } .rbtxt .ok { color: #2b8a3e; font-weight: 600; }
 .rbbtns { display: flex; gap: 6px; flex-wrap: wrap; } .rbbtns .btn { flex: 1 1 auto; min-height: 48px; }
 #app:has(#reviewbar) #ctxbar { bottom: 150px; }
-#app:has(#presbar) #ctxbar { bottom: var(--presh, 140px); }
+#app:has(#presbar) #ctxbar { display: none; }
 #photoEmpty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: var(--bg); z-index: 3; padding: 20px; }
 .pe { text-align: center; max-width: 380px; } .pei { font-size: 54px; } .btn.big { min-height: 60px; font-size: calc(18px * var(--ts, 1)); padding: 0 22px; }
 .tkwrap { overflow-x: auto; } .tnote { font-size: calc(11px * var(--ts, 1)); color: var(--mut); } .nw { white-space: nowrap; } .tset { margin: 10px 0; } .tset summary { min-height: 44px; display: flex; align-items: center; font-weight: 700; cursor: pointer; }
@@ -293,21 +293,21 @@ body:has(#viewerbar) #presbar .pacts, body:has(#viewerbar) #presbar .tiers { dis
 
 /* 📱 Phones: Sketch + Mockup controls = one thin, swipeable strip hugging the top edge of the drawing area (never a tall card mid-screen) */
 @media (max-width: 760px) {
-  #sketchbar, #mockbar { top: 0; left: 0; right: 0; transform: none; max-width: none; flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; scrollbar-width: none; gap: 4px; padding: 3px 4px; border-radius: 0 0 10px 10px; background: #fffffff0; box-shadow: 0 2px 8px #0002; }
+  #sketchbar, #mockbar { top: 0; left: 0; right: 0; transform: none; max-width: none; flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; scrollbar-width: none; gap: 4px; padding: 1px 4px; border-radius: 0 0 10px 10px; background: #fffffff0; box-shadow: 0 2px 8px #0002; }
   #sketchbar::-webkit-scrollbar, #mockbar::-webkit-scrollbar { display: none; }
   #sketchbar > *, #mockbar > * { flex: 0 0 auto; }
   #sketchbar [aria-label="Done sketching"] { order: -1; position: sticky; left: 0; z-index: 1; background: #fff; }
   #sketchbar .pchips, #mockbar .pchips, #mockbar .sws { flex-wrap: nowrap; gap: 3px; }
   #sketchbar .pt, #mockbar .pt { display: none; }
-  #sketchbar .chip, #mockbar .chip, #sketchbar .btn, #mockbar .btn { min-height: 28px; height: 28px; padding: 0 8px; font-size: 12.5px; border-radius: 16px; white-space: nowrap; }
+  #sketchbar .chip, #mockbar .chip, #sketchbar .btn, #mockbar .btn { min-height: 38px; height: 38px; padding: 0 10px; font-size: 13px; border-radius: 18px; white-space: nowrap; }
   #mockbar .swb { width: 26px; height: 26px; min-width: 26px; }
-  #sketchchip { bottom: 6px; left: 4px; right: 4px; transform: none; justify-content: flex-end; gap: 4px; padding: 3px 4px 3px 10px; font-size: 12px; max-width: none; }
-  #sketchchip .chip { min-height: 30px; padding: 0 9px; font-size: 12.5px; }
+  #sketchchip { bottom: 2px; left: 4px; right: 4px; transform: none; justify-content: flex-end; gap: 4px; padding: 1px 4px 1px 10px; font-size: 12px; max-width: none; }
+  #sketchchip .chip { min-height: 38px; height: 38px; padding: 0 12px; font-size: 13px; }
   #stage:has(#sketchbar) #hint, #stage:has(#mockbar) #hint { display: none !important; }
   #toast.sketchy { display: none; } /* phone: the thin strip is self-explanatory; no floating sign */
   #toast.unused { bottom: auto; top: calc(var(--stageTop, 120px) + 44px); padding: 5px 10px; font-size: 12px; border-radius: 10px; }
 }
-@media (max-width: 760px) and (max-height: 800px) { #sketchchip { bottom: 2px; padding: 2px 3px 2px 8px; } #sketchchip .chip { min-height: 26px; height: 26px; } }
+@media (max-width: 760px) and (max-height: 800px) { #sketchbar .chip, #mockbar .chip, #sketchbar .btn, #mockbar .btn { min-height: 34px; height: 34px; } #sketchchip { bottom: 0; padding: 1px 4px 1px 8px; } #sketchchip .chip { min-height: 30px; height: 30px; } }
 
 /* 📐 elevation sheet */
 #elev { position: absolute; inset: 0; z-index: 40; background: #fff; display: flex; flex-direction: column; }
@@ -327,3 +327,18 @@ body:has(#viewerbar) #presbar .pacts, body:has(#viewerbar) #presbar .tiers { dis
 /* paint roller patterns + room wizard */
 #paintbar .pats { display: flex; gap: 6px; overflow-x: auto; max-width: 100%; } #paintbar .swb.pat { border-radius: 8px; }
 .rw .inp { width: 100%; font-size: 18px; min-height: 48px; margin: 6px 0; } .rwlist { margin-top: 8px; font-size: 14px; } .rwrow { padding: 3px 0; border-bottom: 1px dashed #e9ecef; }
+
+/* 📱 Dec 19 mobile ergonomics: paintbar, draftbar, ctxbar, top toasts, dock fade */
+@media (max-width: 760px) {
+  #paintbar { left: 6px; right: 6px; top: 6px; transform: none; max-width: none; max-height: calc(100% - 24px); overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  #paintbar > .btn:last-child { flex-shrink: 0; margin-left: auto; }
+  #draftbar { left: 6px; right: 6px; transform: none; max-width: none; flex-wrap: nowrap; justify-content: flex-start; }
+  #draftbar .inp { flex: 1 1 auto; width: auto; min-width: 0; }
+  #toast { top: calc(var(--stageTop, 112px) + 8px); bottom: auto; max-width: calc(100vw - 24px); }
+  #dock.more-r { mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 26px), transparent 100%); -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 26px), transparent 100%); }
+}
+@media (max-width: 420px) {
+  #ctxbar { left: 6px; right: 6px; transform: none; max-width: none; justify-content: flex-start; }
+  #ctxbar .cname { display: none; }
+  #ctxbar .cbtn { flex: 0 0 auto; }
+}

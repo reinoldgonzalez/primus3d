@@ -45,7 +45,7 @@ export class Presenter {
   }
   waterMat() {
     if (this.water) return this.water; const n = this.loader.load(`${BASE}pbr/waternormals.jpg`); n.wrapS = n.wrapT = THREE.RepeatWrapping; n.repeat.set(0.35, 0.35);
-    this.water = new THREE.MeshPhysicalMaterial({ color: '#2a9fd6', roughness: 0.05, metalness: 0, transmission: 0, normalMap: n, normalScale: new THREE.Vector2(0.6, 0.6), clearcoat: 1, clearcoatRoughness: 0.05, transparent: true, opacity: 0.62, envMapIntensity: 1.6, depthWrite: false, sheen: 0.4, sheenColor: new THREE.Color('#bfe9ff'), ior: 1.33, specularIntensity: 1 }); this.water.userData.keep = true;
+    this.water = new THREE.MeshPhysicalMaterial({ color: '#2194cc', roughness: 0.04, metalness: 0, transmission: 0, normalMap: n, normalScale: new THREE.Vector2(0.65, 0.65), clearcoat: 1, clearcoatRoughness: 0.04, reflectivity: 1, transparent: true, opacity: 0.58, envMapIntensity: 2.2, depthWrite: false, sheen: 0.65, sheenColor: new THREE.Color('#d8f3ff'), ior: 1.33, specularIntensity: 1 }); this.water.userData.keep = true;
     return this.water;
   }
   async enable() {
@@ -74,13 +74,13 @@ export class Presenter {
   }
   private clearLights() { for (const l of this.lights) l.parent?.remove(l); this.lights = []; for (const d of this.decals) { d.parent?.remove(d); d.geometry.dispose(); (d.material as THREE.Material).dispose(); } this.decals = []; this.bulbs = []; }
   /** Scrolling caustic shimmer (procedural, tiles seamlessly) for pool floors. */
-  private causticTex() { if (this.caustic) return this.caustic; const N = 256, cv = document.createElement('canvas'); cv.width = cv.height = N; const g = cv.getContext('2d')!; g.fillStyle = '#7cc8e2'; g.fillRect(0, 0, N, N);
-    const img = g.getImageData(0, 0, N, N); const d = img.data; for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const u = x / N * Math.PI * 2, v = y / N * Math.PI * 2; let c = 0; for (let k = 1; k <= 3; k++) c += Math.abs(Math.sin(u * k * 2 + Math.sin(v * 3 + k) * 1.6) + Math.sin(v * k * 2 + Math.cos(u * 3 - k) * 1.6)); c = Math.pow(Math.max(0, 1 - c / 3.2), 3); const q = (y * N + x) * 4; d[q] = Math.min(255, d[q] + c * 170); d[q + 1] = Math.min(255, d[q + 1] + c * 150); d[q + 2] = Math.min(255, d[q + 2] + c * 110); }
+  private causticTex() { if (this.caustic) return this.caustic; const N = 256, cv = document.createElement('canvas'); cv.width = cv.height = N; const g = cv.getContext('2d')!; g.fillStyle = '#4aa9cf'; g.fillRect(0, 0, N, N);
+    const img = g.getImageData(0, 0, N, N); const d = img.data; for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const u = x / N * Math.PI * 2, v = y / N * Math.PI * 2; let c = 0; for (let k = 1; k <= 3; k++) c += Math.abs(Math.sin(u * k * 2 + Math.sin(v * 3 + k) * 1.6) + Math.sin(v * k * 2 + Math.cos(u * 3 - k) * 1.6)); c = Math.pow(Math.max(0, 1 - c / 3.2), 3); const q = (y * N + x) * 4; d[q] = Math.min(255, d[q] + c * 210); d[q + 1] = Math.min(255, d[q + 1] + c * 195); d[q + 2] = Math.min(255, d[q + 2] + c * 155); }
     g.putImageData(img, 0, 0); const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(0.5, 0.5); t.colorSpace = THREE.SRGBColorSpace; t.userData.keep = true; this.caustic = t; return t; }
   private flowMat() { if (!this.flowTex) { const cv = document.createElement('canvas'); cv.width = 64; cv.height = 128; const g = cv.getContext('2d')!; for (let x = 0; x < 64; x++) { const a = 0.35 + 0.45 * Math.abs(Math.sin(x * 0.7) * Math.cos(x * 0.23)); g.fillStyle = `rgba(225,245,255,${a})`; g.fillRect(x, 0, 1, 128); } for (let k = 0; k < 40; k++) { g.fillStyle = 'rgba(255,255,255,0.8)'; g.fillRect((k * 37) % 64, (k * 53) % 128, 1, 6 + (k % 5) * 3); } this.flowTex = new THREE.CanvasTexture(cv); this.flowTex.wrapS = this.flowTex.wrapT = THREE.RepeatWrapping; this.flowTex.colorSpace = THREE.SRGBColorSpace; this.flowTex.userData.keep = true; }
     const m = new THREE.MeshStandardMaterial({ map: this.flowTex, transparent: true, opacity: 0.93, roughness: 0.1, depthWrite: false, emissive: new THREE.Color('#9fdcff'), emissiveIntensity: 0.12 }); return m; }
   /** Darker deep-end in the middle of the pool floor (reads as depth under the water). */
-  private depthGrad() { if (this.depthTex) return this.depthTex; const cv = document.createElement('canvas'); cv.width = cv.height = 128; const g = cv.getContext('2d')!; const gr = g.createRadialGradient(64, 64, 4, 64, 64, 64); gr.addColorStop(0, 'rgba(4,38,70,0.55)'); gr.addColorStop(0.6, 'rgba(4,38,70,0.25)'); gr.addColorStop(1, 'rgba(4,38,70,0)'); g.fillStyle = gr; g.fillRect(0, 0, 128, 128); this.depthTex = new THREE.CanvasTexture(cv); this.depthTex.colorSpace = THREE.SRGBColorSpace; this.depthTex.userData.keep = true; return this.depthTex; }
+  private depthGrad() { if (this.depthTex) return this.depthTex; const cv = document.createElement('canvas'); cv.width = cv.height = 128; const g = cv.getContext('2d')!; const gr = g.createRadialGradient(64, 64, 4, 64, 64, 64); gr.addColorStop(0, 'rgba(3,30,62,0.68)'); gr.addColorStop(0.58, 'rgba(4,38,70,0.34)'); gr.addColorStop(1, 'rgba(4,38,70,0)'); g.fillStyle = gr; g.fillRect(0, 0, 128, 128); this.depthTex = new THREE.CanvasTexture(cv); this.depthTex.colorSpace = THREE.SRGBColorSpace; this.depthTex.userData.keep = true; return this.depthTex; }
   private glowDecal() { if (this.glowTex) return this.glowTex; const cv = document.createElement('canvas'); cv.width = cv.height = 64; const g = cv.getContext('2d')!; const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.4, 'rgba(255,255,255,0.35)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); this.glowTex = new THREE.CanvasTexture(cv); return this.glowTex; }
   /** A real phone / tablet (touch-first device), not just a small window. */
   private isSmall() { return isMobileDevice(); }
@@ -128,22 +128,28 @@ export class Presenter {
     this.time = t; const v = this.v; const day = 1 - THREE.MathUtils.smoothstep(t, 0.4, 0.8); const night = THREE.MathUtils.smoothstep(t, 0.55, 0.9); const gold = Math.max(0, 1 - Math.abs(t - 0.5) / 0.22);
     const elev = THREE.MathUtils.degToRad(THREE.MathUtils.lerp(62, 9, THREE.MathUtils.smoothstep(t, 0.05, 0.5)) + (t > 0.5 ? -14 * night : 0) + 0.01), az = THREE.MathUtils.degToRad(THREE.MathUtils.lerp(150, 255, THREE.MathUtils.smoothstep(t, 0.05, 0.55)));
     const D = this.rad * 2 + 20, c = this.ctr; v.sun.position.set(c.x + Math.sin(az) * Math.cos(Math.max(elev, 0.12)) * D, c.y + Math.sin(Math.max(elev, 0.12)) * D, c.z - Math.cos(az) * Math.cos(Math.max(elev, 0.12)) * D); v.sun.target.position.copy(c); v.sun.target.updateMatrixWorld();
-    v.sun.intensity = 0.04 + 2.4 * day * (1 - 0.25 * gold); v.sun.color.set(gold > 0.15 ? '#ffa860' : '#fff6e8'); v.hemi.intensity = 0.1 + 0.45 * day;
-    (v.scene as any).environmentIntensity = 0.06 + 0.7 * day * (1 - 0.3 * gold); (v.scene as any).backgroundIntensity = night > 0.3 ? 1 : 0.35 + 0.65 * day;
+    const deep = THREE.MathUtils.smoothstep(t, 0.91, 0.99);
+    const dusk = Math.max(0, night * (1 - deep)); // Evening: warm amber dusk, clearly lighter than deep Night
+    const moon = deep; // Night: cool moonlight fill so silhouettes stay legible
+    v.sun.intensity = 0.04 + 2.4 * day * (1 - 0.25 * gold) + 0.42 * dusk + 0.22 * moon;
+    v.sun.color.set(moon > 0.5 ? '#9ec0ff' : dusk > 0.25 ? '#ff8e4d' : gold > 0.15 ? '#ffa860' : '#fff6e8');
+    v.hemi.intensity = 0.12 + 0.45 * day + 0.18 * dusk + 0.10 * moon;
+    (v.scene as any).environmentIntensity = 0.08 + 0.7 * day * (1 - 0.3 * gold) + 0.18 * dusk + 0.04 * moon;
+    (v.scene as any).backgroundIntensity = night > 0.3 ? 1 : 0.35 + 0.65 * day;
     if (!v.dollhouse && this.sky) v.scene.background = night > 0.3 ? this.duskSky() : this.sky;
-    const deep = THREE.MathUtils.smoothstep(t, 0.9, 1);
-    for (const l of this.lights) { l.intensity = l.userData.fixture ? 4.5 * night : l.userData.portal ? 0.5 * day + 2.2 * night : l.userData.pool ? 4.5 * night : 7 * night + 0.6 * day; l.visible = l.intensity > 0.01; }
+    const lightK = 0.55 * dusk + 1.0 * moon;
+    for (const l of this.lights) { l.intensity = l.userData.fixture ? 4.5 * lightK : l.userData.portal ? 0.5 * day + 2.4 * lightK : l.userData.pool ? 4.8 * lightK : 6.5 * lightK + 0.6 * day; l.visible = l.intensity > 0.01; }
     const dh = !!v.dollhouse; for (const d of this.decals) { if (d.userData.depth) continue; const op = dh ? 0 : 0.55 * night; (d.material as THREE.MeshBasicMaterial).opacity = op; d.visible = op > 0.01; }
     (v as any).keepEmissive = night > 0.35; if (this.stars) this.stars.visible = false;
     for (const b of this.bulbs) b.m.emissiveIntensity = b.k * (0.35 + 2.2 * night);
     if (this.bloom) { this.bloom.enabled = night > 0.35 && !dh; this.bloom.strength = 0.22 + 0.12 * deep; }
     if (deep > 0.5 && !v.dollhouse && this.sky) { v.scene.background = this.nightBg(); this.starField().visible = true; }
-    v.renderer.toneMappingExposure = (1.28 - 0.18 * gold * day + 0.1 * night) * ((store.p as any).style?.exposure || 1); v.hemi.color.set(gold > 0.15 ? '#ffd8b0' : '#fff4e2'); v.hemi.groundColor.set('#b8a58a');
+    v.renderer.toneMappingExposure = (1.28 - 0.18 * gold * day + 0.1 * night) * ((store.p as any).style?.exposure || 1); v.hemi.color.set(moon > 0.5 ? '#8aa4d6' : dusk > 0.25 ? '#ffc494' : gold > 0.15 ? '#ffd8b0' : '#fff4e2'); v.hemi.groundColor.set(moon > 0.5 ? '#2a3448' : dusk > 0.25 ? '#6e5c52' : '#b8a58a');
   }
   /** Evening sky: deep blue overhead fading to a warm glow at the horizon (instead of a dimmed noon sky). */
   private duskSky() {
     if (this.dusk) return this.dusk; const cv = document.createElement('canvas'); cv.width = 4; cv.height = 256; const g = cv.getContext('2d')!; const gr = g.createLinearGradient(0, 0, 0, 256);
-    gr.addColorStop(0, '#0b1430'); gr.addColorStop(0.32, '#1d2f5e'); gr.addColorStop(0.46, '#6a5a8a'); gr.addColorStop(0.5, '#f0a46a'); gr.addColorStop(0.53, '#3a3440'); gr.addColorStop(1, '#141418'); g.fillStyle = gr; g.fillRect(0, 0, 4, 256);
+    gr.addColorStop(0, '#182b5c'); gr.addColorStop(0.30, '#364d84'); gr.addColorStop(0.45, '#b87668'); gr.addColorStop(0.50, '#ffb46e'); gr.addColorStop(0.53, '#3a3440'); gr.addColorStop(1, '#141418'); g.fillStyle = gr; g.fillRect(0, 0, 4, 256);
     const t = new THREE.CanvasTexture(cv); t.mapping = THREE.EquirectangularReflectionMapping; t.colorSpace = THREE.SRGBColorSpace; this.dusk = t; return t;
   }
   setMood(m: Mood) { this.mood = m; this.setTime(MOOD_T[m]); }

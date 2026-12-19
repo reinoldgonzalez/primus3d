@@ -79,7 +79,8 @@ interface DockBtn { id: string; icon: string; label: string; on?: boolean; act: 
 function renderDock() {
   syncSketchBar();
   const d = $('#dock'); d.innerHTML = ''; let btns: DockBtn[] = [];
-  if (view === 'plan') btns = [
+  if (view === 'plan') {
+    const planBtns: DockBtn[] = [
     { id: 'select', icon: '👆', label: 'Select', on: plan.tool === 'select' && !plan.eraser, act: () => setTool('select') },
     ...(store.p.background ? [{ id: 'aer', icon: store.p.background.visible ? '🙈' : '🛰️', label: store.p.background.visible ? (store.p.geo ? 'Hide aerial' : 'Hide image') : (store.p.geo ? 'Show aerial' : 'Show image'), act: () => { document.getElementById('aerpanel')?.remove(); store.mutate(p => { if (p.background) p.background.visible = !p.background.visible; }); renderDock(); plan.redraw(); } }] : []),
     ...(store.p.background && store.p.background.visible ? [{ id: 'aerfade', icon: '🎚️', label: store.p.geo ? 'Aerial fade' : 'Image fade', on: !!document.getElementById('aerpanel'), act: () => aerialPanel() }] : []),
@@ -94,7 +95,13 @@ function renderDock() {
     { id: 'door', icon: '🚪', label: 'Door/window', on: ['door', 'window', 'slider', 'opening'].includes(plan.tool), act: () => openCatalog('Doors') },
     { id: 'item', icon: '🛋️', label: 'Add item', act: () => openCatalog() },
     { id: 'measure', icon: '📐', label: 'Measure', on: plan.tool === 'measure', act: () => setTool('measure') },
-  ];
+    ];
+    if (!document.body.classList.contains('desk')) {
+      const first = ['select', 'quick', 'wall', 'sketch', 'measroom', 'item'];
+      const rank = (id: string) => { const i = first.indexOf(id); return i >= 0 ? i : 100; };
+      btns = [...planBtns].sort((a, b) => rank(a.id) - rank(b.id));
+    } else btns = planBtns;
+  }
   else if (view === '3d') btns = [
     { id: 'sel3', icon: '👆', label: 'Select', on: v3.tool === 'select', act: () => { v3.setTool('select'); renderDock(); updateHint(); } },
     { id: 'item', icon: '🛋️', label: 'Add item', act: () => openCatalog() },
@@ -108,7 +115,7 @@ function renderDock() {
     { id: 'ceil', icon: '🏠', label: 'Ceilings', on: v3.showCeilings, act: () => { v3.showCeilings = !v3.showCeilings; store.emit('change'); renderDock(); } },
     { id: 'video', icon: '🎬', label: 'Video', on: false, act: () => void videoMenu() },
     { id: 'mockup', icon: '✏️', label: 'Mockup', on: mockOn, act: () => setMock(!mockOn) },
-    { id: 'compare', icon: '🆚', label: PRO.hasOptionA() ? 'Compare B' : 'Compare A/B', on: PRO.hasOptionA(), act: () => { PRO.compareAB(v3, (a, b) => PRO.comparePDF(a, b, store.p.name).then(bl => shareOrDownload(bl, fileBase() + '-options.pdf')), () => renderDock()); renderDock(); } },
+    { id: 'compare', icon: '🆚', label: PRO.hasOptionA() ? 'Compare B' : 'Compare A/B', on: PRO.hasOptionA(), act: () => { PRO.compareAB(v3, (a, b, meta) => PRO.comparePDF(a, b, store.p.name, { ...meta, client: store.p.client }).then(bl => shareOrDownload(bl, fileBase() + '-options.pdf')), () => renderDock()); renderDock(); } },
     { id: 'paint', icon: '🖌️', label: 'Paint', on: paintMode, act: () => { paintMode = !paintMode; if (!paintMode) document.getElementById('paintbar')?.remove(); renderDock(); toast(paintMode ? 'Paint: tap a wall or floor in 3D' : 'Paint off', 2200); } },
     { id: 'roof', icon: '🛖', label: 'Roof', on: presenter?.on ? (store.p as any).roof?.show !== false : v3.showRoof, act: () => { if (presenter?.on) { const on = (store.p as any).roof?.show !== false; store.mutate(p => { (p as any).roof = { ...((p as any).roof || {}), show: !on }; }); renderDock(); return; } v3.showRoof = !v3.showRoof; store.emit('change'); renderDock(); if (v3.showRoof && !(store.p as any).roof) toast('Automatic roof from the walls. Menu → Roof to pick hip/gable and pitch.', 4000); } },
   ];
@@ -136,8 +143,12 @@ function renderDock() {
   }
   if (view === 'photo' && photo.selId) d.append(h('button', { class: 'tool', onclick: () => photo.scaleSel(1.2) }, h('span', { class: 'ti' }, '➕'), h('span', { class: 'tl' }, 'Bigger')), h('button', { class: 'tool', onclick: () => photo.scaleSel(1 / 1.2) }, h('span', { class: 'ti' }, '➖'), h('span', { class: 'tl' }, 'Smaller')), h('button', { class: 'tool', onclick: () => photo.flipSel() }, h('span', { class: 'ti' }, '↔️'), h('span', { class: 'tl' }, 'Flip')), h('button', { class: 'tool danger', onclick: () => photo.deleteSel() }, h('span', { class: 'ti' }, '🗑️'), h('span', { class: 'tl' }, 'Delete')));
   if (view === 'photo' && (photo.tool === 'area' || photo.tool === 'curb') && photo.draft.length) d.append(h('button', { class: 'tool primary', onclick: () => { photo.finishDraft(); renderDock(); updateHint(); } }, h('span', { class: 'ti' }, '✅'), h('span', { class: 'tl' }, 'Done')));
+  requestAnimationFrame(syncDockFade);
 }
 /** Floating panel: how strong the aerial / traced image shows (lines stay), and where it appears. Saved with the project. */
+function syncDockFade() { const d = document.getElementById('dock'); if (!d) return; d.classList.toggle('more-r', !document.body.classList.contains('desk') && d.scrollWidth - d.scrollLeft - d.clientWidth > 6); }
+document.getElementById('dock')?.addEventListener('scroll', syncDockFade, { passive: true });
+window.addEventListener('resize', syncDockFade);
 function aerialPanel() {
   const old = document.getElementById('aerpanel'); if (old) { old.remove(); renderDock(); return; } const bg = store.p.background; if (!bg) return;
   const pct = h('b', {}, Math.round(bg.opacity * 100) + '%');
@@ -587,7 +598,7 @@ async function openMenu() {
     I('📏', `Units: ${getUnits() === 'imperial' ? 'feet & inches' : 'metric'} (tap to switch)`, () => { const u = getUnits() === 'imperial' ? 'metric' : 'imperial'; setUnits(u); store.mutate(p => { p.units = u; }); }),
     I('📒', 'Price book: your material + labor rates', () => priceBookMenu()), I('🏢', 'Business info (proposals & customer links)', () => bizMenu()), I('📄', 'Contract terms: payment schedule + Florida notices', () => contractMenu()), I('🛖', 'Roof: hip / gable, pitch, overhang', () => roofMenu()), I('🎬', 'Flythrough video (MP4)', () => videoMenu()), I('☀️', 'Display: sunlight mode & text size', () => displayMenu()),
     I('⚙️', 'Default wall height & thickness', () => defaultsMenu()), I('💲', 'Takeoff, prices & options', () => openTakeoff()), I('❓', 'Help & tips', () => help()));
-  if (document.body.classList.contains('desk') && !standalone()) list.append(I('⬇️', 'Install as an app on this computer', () => installApp()));
+  if (!standalone()) list.append(I('⬇️', document.body.classList.contains('desk') ? 'Install as an app on this computer' : 'Install app on this phone', () => installApp()));
   if (store.p.background) list.prepend(I('🖼️', 'Blueprint settings (scale, opacity, lock)', () => { store.select({ kind: 'background', id: 'bg' }); openSheet('props'); }));
   if (store.p.scan) list.prepend(I('🧊', 'Scan settings (scale, floor, walls)', () => { store.select({ kind: 'scan', id: 'scan' }); openSheet('props'); }));
   modal('Menu', list, []);
@@ -610,7 +621,7 @@ async function doShot() { const was = view; if (view !== '3d' && view !== 'walk'
 async function doExportPDF() {
   if (getContract().on && !getBiz().license) toast('⚠️ Your License # is blank — Florida requires it on every proposal. Add it in Menu → Business info.', 6000);
   else toast(takeoff().total ? 'Building proposal PDF…' : 'Building proposal PDF… No unit prices are set yet, so it says “price on request” (tap $ Set prices to add them).', takeoff().total ? 4000 : 7000); const was = view;
-  let shot: string | undefined; try { if (store.p.walls.length || store.p.objects.length) { if (view !== '3d') { setView('3d'); await new Promise(r => setTimeout(r, 500)); } v3.fitView(); await new Promise(r => setTimeout(r, 300)); shot = v3.screenshot(); } } catch { /* ignore */ }
+  let shot: string | undefined; try { if (store.p.walls.length || store.p.objects.length) { if (view !== '3d') { setView('3d'); await new Promise(r => setTimeout(r, 500)); } v3.fitView(); await new Promise(r => setTimeout(r, 300)); shot = await v3.snapshotDataURL(2, 'image/jpeg', 0.85); } } catch { /* ignore */ }
   if (was !== view) setView(was);
   const b = await exportPDF(underlay, true, shot); shareOrDownload(b, fileBase() + '-proposal.pdf');
 }
@@ -653,7 +664,7 @@ function catalogBody(cat: string, docked: boolean) {
   const rec0 = getList(RECENT_KEY);
   let q = ''; let group: string = cat ? groupOf(cat) : rec0.length ? 'Recent' : 'Indoor'; let curCat = cat;
   const seg = h('div', { class: 'catseg', role: 'tablist' }); const chips = h('div', { class: 'tabs catchips' }); const grid = h('div', { class: 'grid catgrid' });
-  const search = h('input', { class: 'inp catq', type: 'search', placeholder: '🔍 Search 300+ items — door, header, cabinet, pool, palm, fence…', autocomplete: 'off', 'aria-label': 'Search the catalog' }) as HTMLInputElement;
+  const search = h('input', { class: 'inp catq', type: 'search', placeholder: '🔍 Search 500+ items — door, header, cabinet, pool, palm, fence…', autocomplete: 'off', 'aria-label': 'Search the catalog' }) as HTMLInputElement;
   const count = h('small', { class: 'muted catcount' });
   const draw = () => {
     const all = catAll(); const fav = getList(FAV_KEY), rec = getList(RECENT_KEY);
@@ -663,7 +674,9 @@ function catalogBody(cat: string, docked: boolean) {
     chips.style.display = cats && !q ? '' : 'none';
     let list: CatEntry[];
     if (q) { const ws = q.toLowerCase().split(/\s+/).filter(Boolean); const sing = (w: string) => w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w; const hit = (x: any, w: string) => { const j = sing(w.replace(/[-\/]/g, ''));
- if (/[-\/]/.test(w) && j.length <= 3) return x.tokens.includes(j); if (x.tokens.some((t: string) => t.startsWith(j))) return true; const parts = w.split(/[-\/]+/).filter(Boolean); return parts.length > 1 && parts.every(p => p.length > 1) && parts.every(p => x.tokens.some((t: string) => t.startsWith(sing(p)))); }; list = all.filter((x: any) => ws.every(w => w === x.group || hit(x, w))); }
+ if (/[-\/]/.test(w) && j.length <= 3) return x.tokens.includes(j); if (x.tokens.some((t: string) => t.startsWith(j))) return true; const parts = w.split(/[-\/]+/).filter(Boolean); return parts.length > 1 && parts.every(p => p.length > 1) && parts.every(p => x.tokens.some((t: string) => t.startsWith(sing(p)))); }; const ql = q.trim().toLowerCase();
+      const score = (x: any) => { const n = x.name.toLowerCase(); if (n === ql || n.startsWith(ql)) return 0; if (n.includes(ql)) return 1; const nt = n.split(/[^a-z0-9#½¼¾]+/).filter(Boolean); if (ws.every(w => nt.some((t: string) => t.startsWith(sing(w.replace(/[-\/]/g, '')))))) return 2; if (ws.some(w => n.includes(sing(w)))) return 3; return 4; };
+      list = all.filter((x: any) => ws.every(w => w === x.group || hit(x, w))).map((x, idx) => ({ x, s: score(x), idx })).sort((a, b) => a.s - b.s || a.idx - b.idx).map(z => z.x); }
     else if (group === 'Recent') list = rec.map(k => all.find(x => x.key === k)!).filter(Boolean);
     else if (group === 'Favorites') list = fav.map(k => all.find(x => x.key === k)!).filter(Boolean);
     else list = all.filter(x => curCat ? x.cat === curCat : cats?.includes(x.cat)).sort((a, b) => (cats?.indexOf(a.cat) ?? 0) - (cats?.indexOf(b.cat) ?? 0));
@@ -749,7 +762,7 @@ function revealItem(o: Obj) {
     if (m.x - mx < 8 || m.y - my < 8 || m.x + mx > plan.w - 8 || m.y + my > plan.h - 150) plan.fit(); } catch { /* best effort */ }
 }
 const askSize = () => localStorage.getItem('p3d-asksize') === '1';
-function afterAdd(o: Obj) { if (!o) return; if (askSize()) sizeDialog(o, true); else toast(`${o.name} added · ${fmtLen(o.w, { short: true })} × ${fmtLen(o.d, { short: true })} × ${fmtLen(o.h, { short: true })} — tap 📏 Size to type exact dimensions, or drag the blue handles.`, 4500); }
+function afterAdd(o: Obj) { if (!o) return; if (askSize()) sizeDialog(o, true); else if (!document.body.classList.contains('desk')) toast(`${o.name} added (${fmtLen(o.w, { short: true })} × ${fmtLen(o.d, { short: true })})`, 2500); else toast(`${o.name} added · ${fmtLen(o.w, { short: true })} × ${fmtLen(o.d, { short: true })} × ${fmtLen(o.h, { short: true })} — tap 📏 Size to type exact dimensions, or drag the blue handles.`, 4500); }
 /** "3'6\" x 24\" x 36\"" → [w, d, h] in meters (any part may be blank). */
 export function parseSize3(t: string): (number | null)[] { const parts = t.split(/\s*(?:[x×*]|by)\s*/i).map(x => x.trim()); return [0, 1, 2].map(i => parts[i] ? parseLen(parts[i]) : null); }
 /** Type an exact width × depth × height for any placed item. It renders at exactly that size and the takeoff uses it. */
@@ -917,7 +930,7 @@ function centroid(pts: Pt[]) { return { x: pts.reduce((s, p) => s + p.x, 0) / pt
   joy.addEventListener('pointermove', move); const end = () => { id = null; knob.style.transform = ''; v3.setJoy(0, 0); }; joy.addEventListener('pointerup', end); joy.addEventListener('pointercancel', end); })();
 
 // ---------- projects ----------
-async function saveNow() { try { const thumb = renderPlanCanvas(320, 220, { withBackground: false, underlay: null }).canvas.toDataURL('image/jpeg', 0.6); await saveProject(store.p, thumb); $('#saved').textContent = 'Saved'; } catch (e) { console.warn(e); $('#saved').textContent = 'Not saved!'; } }
+async function saveNow() { if (store.readOnly) return; try { const thumb = renderPlanCanvas(320, 220, { withBackground: false, underlay: null }).canvas.toDataURL('image/jpeg', 0.6); await saveProject(store.p, thumb); $('#saved').textContent = 'Saved'; } catch (e) { console.warn(e); $('#saved').textContent = 'Not saved!'; } }
 let saveT: any; function scheduleAutosave() { if (store.readOnly) return; $('#saved').textContent = '…'; clearTimeout(saveT); saveT = setTimeout(saveNow, 1200); }
 async function projectsList() {
   const list = await listProjects(); const wrap = h('div', { class: 'plist' });
@@ -1386,7 +1399,7 @@ export function poolStats(o: Obj) { const q: any = o; const k = q.shape === 'fre
 
 // ---------- customer link + view-only mode ----------
 async function shareLink() {
-  const B0 = getBiz(); if (!B0.phone && !B0.email) { toast('Add your business phone or email first — that is where the customer\'s approval goes.', 6000); await bizMenu(); const B1 = getBiz(); if (!B1.phone && !B1.email) return; }
+  const B0 = getBiz(); if (!B0.phone && !B0.email) { const sk = await modal('Business contact info', h('p', {}, 'Add your business phone or email so customer approvals reach you. You can skip this for now to preview or share a design link (customer approvals require contact info).'), [{ label: 'Skip for now', value: 'skip' }, { label: 'Add contact info', primary: true, value: 'add' }]); if (sk === 'add') { await bizMenu(); } else if (sk !== 'skip') return; }
   if (!takeoff().total) { const r0 = await modal('Prices are $0', h('p', {}, 'No unit prices are set, so the customer will see “price on request”. Send anyway?'), [{ label: '$ Set prices', value: 'prices' }, { label: 'Send anyway', primary: true, value: 'go' }]); if (r0 === 'prices') { openTakeoff(); return; } if (r0 !== 'go') return; }
   let url = await shareUrl(store.p); if (presenter?.on) { url += '&t=' + String(presenter.mood).toLowerCase(); if (v3.dollhouse) url += '&m=dollhouse'; } const inp = h('input', { class: 'inp', value: url, readonly: true }) as HTMLInputElement;
   const nav: any = navigator;
@@ -1398,7 +1411,8 @@ async function shareLink() {
   if (r === 'open') window.open(url, '_blank');
 }
 async function startViewer(code: string) {
-  const p: any = await decodeProject(code); store.load(migrate(p)); store.readOnly = true; document.body.classList.add('viewer');
+  store.readOnly = true; document.body.classList.add('viewer');
+  const p: any = await decodeProject(code); store.load(migrate(p));
   useLinkBiz(p.biz); const B = getBiz(); ($('#pname') as HTMLElement).textContent = `${p.name || 'Design'} — ${B.name || 'Primus'}`;
   const bar = h('div', { id: 'viewerbar' }, tierChips(p), h('button', { class: 'btn primary', onclick: () => approveModal(p, B) }, '✅ See price & approve'));
   scx.v3 = v3; const modes = h('div', { class: 'pchips' }, h('button', { class: 'chip', onclick: () => { setView('3d'); void SC.dollhouse(scx, true); } }, '🏡 Dollhouse'), h('button', { class: 'chip', onclick: () => setView('walk') }, '🚶 Walk'), h('button', { class: 'chip', onclick: () => setView('3d') }, '🔄 3D'));
@@ -1529,11 +1543,13 @@ function hashParams(): Record<string, string> { const out: Record<string, string
 function afterLoad() { PRO.resetOptionA(); document.getElementById('compare')?.remove(); plan.showDims = v3.showDims = (store.p as any).wallDims !== false; fitDirty = true; review = null; renderReviewBar(); setUnits(store.p.units); v3.scanKey = ''; underlay = null; plan.scanUnderlay = null; photo.open(store.p.photos[store.p.photos.length - 1] || null); setView('plan'); setTimeout(() => { plan.fit(); v3.fitView(); }, 60); renderTotals(); renderTop(); }
 async function boot() {
   applyDisplay();
-  const hp = hashParams(); if (hp.v) { try { await startViewer(hp.v); return; } catch (e) { console.error(e); toast('This link is damaged or incomplete.', 6000); } }
+  const hp = hashParams(); if (hp.v) { try { await startViewer(hp.v); return; } catch (e) { console.error(e); store.readOnly = true; document.body.classList.add('viewer'); ($('#pname') as HTMLElement).textContent = 'Primus 3D'; modal('Link damaged', h('p', {}, 'This link is damaged — ask your contractor for a new one.'), [{ label: 'OK', primary: true }]); return; } }
   requestPersist();
   { const c: any = (navigator as any).connection; if (!localStorage.getItem('p3d-ocr-warm') && c && !c.saveData && (c.type === 'wifi' || c.type === 'ethernet')) setTimeout(() => warmOcr().then(ok => ok && localStorage.setItem('p3d-ocr-warm', '1')), 20000); }
   try { const id = await lastProjectId(); const p = id ? await loadProject(id) : null; if (p) store.load(p); } catch (e) { console.warn(e); }
   afterLoad();
+  if (location.hash === '#new') { history.replaceState(null, '', location.pathname); store.load(newProject()); afterLoad(); startWizard(true); return; }
+  if (location.hash === '#projects') { history.replaceState(null, '', location.pathname); projectsList(); return; }
   if (!store.p.walls.length && !store.p.rooms.length && !store.p.objects.length && !localStorage.getItem('p3d-welcomed')) { localStorage.setItem('p3d-welcomed', '1'); startWizard(false); }
 }
 // testing hook
@@ -1552,7 +1568,14 @@ let installEvt: any = null; const installBtn = $('#installBtn');
 const standalone = () => window.matchMedia('(display-mode: standalone)').matches || window.matchMedia('(display-mode: window-controls-overlay)').matches || (navigator as any).standalone === true;
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; if (!standalone()) installBtn.hidden = false; });
 window.addEventListener('appinstalled', () => { installEvt = null; installBtn.hidden = true; toast('Installed — open Primus 3D from your Start menu or desktop'); });
-async function installApp() { if (!installEvt) { modal('Install Primus 3D', h('div', {}, h('p', {}, 'In Chrome or Edge: click the ', h('b', {}, 'install icon'), ' (a monitor with a down-arrow) at the right end of the address bar — or open the ⋯ menu → ', h('b', {}, 'Apps → Install Primus 3D'), ' (Edge) / ', h('b', {}, 'Cast, save and share → Install page as app'), ' (Chrome).'), h('p', { class: 'muted' }, 'It then opens in its own window from the Start menu, works offline for drawing, and keeps your projects on this computer.')), [{ label: 'Got it', primary: true }]); return; } const ev = installEvt; installEvt = null; installBtn.hidden = true; ev.prompt(); try { await ev.userChoice; } catch { /* ignore */ } }
+async function installApp() { if (!installEvt) {
+  const ua = navigator.userAgent || ''; const isIOS = /iPhone|iPad|iPod/i.test(ua); const isDesk = document.body.classList.contains('desk');
+  const steps = isDesk
+    ? h('div', {}, h('p', {}, 'In Chrome or Edge: click the ', h('b', {}, 'install icon'), ' at the right end of the address bar — or open the ⋯ menu → ', h('b', {}, 'Apps → Install Primus 3D'), ' (Edge) / ', h('b', {}, 'Cast, save and share → Install page as app'), ' (Chrome).'), h('p', { class: 'muted' }, 'Opens in its own window, works offline for drawing, and keeps your projects on this computer.'))
+    : isIOS
+      ? h('div', {}, h('p', {}, 'In Safari: tap the ', h('b', {}, 'Share'), ' button (square with up-arrow) → ', h('b', {}, 'Add to Home Screen'), ' → ', h('b', {}, 'Add'), '.'), h('p', { class: 'muted' }, 'Opens full-screen like an app and works offline for drawing.'))
+      : h('div', {}, h('p', {}, h('b', {}, 'Android Chrome: '), 'tap ', h('b', {}, '⋮'), ' (top-right) → ', h('b', {}, 'Add to Home screen'), ' → ', h('b', {}, 'Install'), '.'), h('p', {}, h('b', {}, 'Samsung Internet: '), 'tap ', h('b', {}, '≡'), ' (bottom-right) → ', h('b', {}, 'Add page to'), ' → ', h('b', {}, 'Home screen'), '.'), h('p', {}, h('b', {}, 'iPhone Safari: '), 'tap ', h('b', {}, 'Share'), ' → ', h('b', {}, 'Add to Home Screen'), '.'), h('p', { class: 'muted' }, 'Opens full-screen from your Home screen and works offline.'));
+  modal('Install Primus 3D', steps, [{ label: 'Got it', primary: true }]); return; } const ev = installEvt; installEvt = null; installBtn.hidden = true; ev.prompt(); try { await ev.userChoice; } catch { /* ignore */ } }
 installBtn.addEventListener('click', installApp);
 (window as any).__installApp = installApp;
 

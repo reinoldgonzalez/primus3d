@@ -63,16 +63,17 @@ export async function exportPDF(underlay: Underlay | null, withBackground: boole
   // estimate + good/better/best + approval
   { const T = takeoff(); const priced = T.lines.filter(l => l.price > 0); doc.addPage(); const B = getBiz(); doc.setFont('helvetica', 'bold'); doc.setFontSize(16); doc.text('Estimate & options', 36, 40); doc.setFontSize(9); doc.setFont('helvetica', 'normal'); doc.text(`${B.name}${B.phone ? '  ·  ' + B.phone : ''}${B.email ? '  ·  ' + B.email : ''}`, PW - 36, 40, { align: 'right' });
     let y = 66; doc.setFont('helvetica', 'bold'); doc.text('Item', 36, y); doc.text('Quantity', 360, y); doc.text('Amount', PW - 36, y, { align: 'right' }); doc.setFont('helvetica', 'normal');
-    for (const l of (priced.length ? priced : T.lines)) { y += 14; if (y > PH - 160) { doc.addPage(); y = 50; } doc.text(l.label, 36, y); doc.text(`${l.qty} ${l.unit}${l.waste ? ` (+${l.waste}% waste)` : ''}`, 360, y); doc.text(l.price ? money(l.total) : '—', PW - 36, y, { align: 'right' }); }
-    y += 20; doc.setFont('helvetica', 'bold'); doc.text('Estimated total', 36, y); doc.text(T.total ? money2(T.total) : 'Price on request', PW - 36, y, { align: 'right' });
-    if (T.total && T.laborTotal) { y += 13; doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.text(`Materials ${money(T.matTotal)}  ·  Labor ${money(T.laborTotal)}`, PW - 36, y, { align: 'right' }); doc.setFontSize(9); }
+    const showLines = priced.length ? priced : T.lines; const rnd2 = (n: number) => Math.round(n * 100) / 100; const dispTotal = priced.length ? showLines.reduce((s, l) => s + rnd2(l.total), 0) : T.total;
+    for (const l of showLines) { y += 14; if (y > PH - 160) { doc.addPage(); y = 50; } doc.text(l.label, 36, y); doc.text(`${l.qty} ${l.unit}${l.waste ? ` (+${l.waste}% waste)` : ''}`, 360, y); doc.text(l.price ? money2(rnd2(l.total)) : '—', PW - 36, y, { align: 'right' }); }
+    y += 20; doc.setFont('helvetica', 'bold'); doc.text('Estimated total', 36, y); doc.text(dispTotal ? money2(dispTotal) : 'Price on request', PW - 36, y, { align: 'right' });
+    if (dispTotal && T.laborTotal) { y += 13; doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.text(`Materials ${money2(rnd2(T.matTotal))}  ·  Labor ${money2(rnd2(T.laborTotal))}`, PW - 36, y, { align: 'right' }); doc.setFontSize(9); }
     y += 30; doc.setFontSize(12); doc.text('Choose your option', 36, y); doc.setFontSize(10);
     for (const o of options(P)) { y += 22; doc.rect(36, y - 9, 10, 10); doc.setFont('helvetica', 'bold'); doc.text(`${o.name} — ${T.total ? money2(optionPrice(o, T.total)) : 'price on request'}`, 54, y); doc.setFont('helvetica', 'normal'); doc.text(o.desc || '', 260, y); }
     y += 40; doc.line(36, y, 300, y); doc.line(340, y, 520, y); doc.setFontSize(8); doc.text('Customer approval (signature)', 36, y + 11); doc.text('Date', 340, y + 11);
     doc.text('Prices valid 30 days. Final price confirmed after site verification. No payment is collected by this document.', 36, PH - 24);
-    addContractPages(doc, { total: T.total, money, biz: B, P }); }
+    addContractPages(doc, { total: dispTotal, money: money2, biz: B, P }); }
   try { addFinishAndElevations(doc, P); } catch (e) { console.warn('finish/elevations', e); }
-  if (shot3d) { doc.addPage(); doc.setFont('helvetica', 'bold'); doc.setFontSize(16); doc.text('3D view', 36, 40); const im = await loadImg(shot3d); const k = Math.min((PW - 72) / im.width, (PH - 90) / im.height); doc.addImage(shot3d, 'PNG', 36, 56, im.width * k, im.height * k); }
+  if (shot3d) { doc.addPage(); doc.setFont('helvetica', 'bold'); doc.setFontSize(16); doc.text('3D view', 36, 40); const im = await loadImg(shot3d); const k = Math.min((PW - 72) / im.width, (PH - 90) / im.height); doc.addImage(shot3d, shot3d.startsWith('data:image/jpeg') ? 'JPEG' : 'PNG', 36, 56, im.width * k, im.height * k); }
   return doc.output('blob');
 }
 function loadImg(src: string): Promise<HTMLImageElement> { return new Promise(r => { const i = new Image(); i.onload = () => r(i); i.src = src; }); }
